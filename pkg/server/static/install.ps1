@@ -93,13 +93,74 @@ Try {
 }
 if ($HadOld) { Remove-Item -Force $OldPath -ErrorAction SilentlyContinue }
 
-# Add target installation directory to user PATH environment variable if not already present
-$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($UserPath -notlike "*$InstallDir*") {
-    Write-Host "Adding $InstallDir to user PATH..."
-    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$InstallDir", "User")
-    $env:Path += ";$InstallDir"
+# BEGIN path-functions (#2611; exercised by tests/hooks/test-install-ps1-path.sh under pwsh)
+# PATH is edited entry by entry. The previous check was a substring match (-notlike "*dir*"),
+# which also matched a longer folder that merely contained this one, and it APPENDED the install
+# folder, so an older folder earlier on PATH -- the pre-v1.48.11 runningpoc\bin -- kept winning.
+function Remove-PathEntry {
+    param([string]$PathValue, [string[]]$Remove)
+    $drop = @($Remove | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') })
+    $kept = @()
+    foreach ($entry in ($PathValue -split ';')) {
+        if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+        $match = $false
+        foreach ($d in $drop) {
+            if ($entry.TrimEnd('\') -ieq $d) { $match = $true; break }
+        }
+        if (-not $match) { $kept += $entry }
+    }
+    return ($kept -join ';')
 }
+
+function Set-PathFirst {
+    param([string]$PathValue, [string]$Dir)
+    $rest = Remove-PathEntry -PathValue $PathValue -Remove @($Dir)
+    if ([string]::IsNullOrEmpty($rest)) { return $Dir }
+    return "$Dir;$rest"
+}
+# END path-functions
+
+# The default install folder before v1.48.11 (#141, changed in #1592). The EDR exclusion covers only
+# the standard folder, so a client left here is blocked or quarantined, and while this folder was
+# earlier on PATH, `lfr-tunnel` still resolved to it (#2611). The entry and the file were this
+# installer's own, so they are removed -- unless the user pointed the install back here.
+$LegacyDir = "$Home\runningpoc\bin"
+$RemoveFromPath = @()
+if ($LegacyDir.TrimEnd('\') -ine $InstallDir.TrimEnd('\')) {
+    $RemoveFromPath = @($LegacyDir)
+    foreach ($Legacy in @("$LegacyDir\lfr-tunnel.exe", "$LegacyDir\lfr-tunnel.exe.old")) {
+        if (Test-Path $Legacy) {
+            Remove-Item -Force $Legacy -ErrorAction SilentlyContinue
+            if (Test-Path $Legacy) {
+                Write-Host "Could not remove the old client $Legacy (in use, or held by endpoint protection); it is no longer on your PATH."
+            } else {
+                Write-Host "Removed the old client $Legacy."
+            }
+        }
+    }
+    # Only folders left empty, never anything the user keeps there.
+    foreach ($Folder in @($LegacyDir, (Split-Path $LegacyDir -Parent))) {
+        if ((Test-Path $Folder) -and -not (Get-ChildItem -Force $Folder -ErrorAction SilentlyContinue)) {
+            Remove-Item -Force $Folder -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# Put the install folder FIRST on the user PATH, and take the old folder off it.
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($null -eq $UserPath) { $UserPath = "" }
+$NewUserPath = Set-PathFirst -PathValue (Remove-PathEntry -PathValue $UserPath -Remove $RemoveFromPath) -Dir $InstallDir
+if ($NewUserPath -ne $UserPath) {
+    foreach ($Gone in $RemoveFromPath) {
+        if ((Remove-PathEntry -PathValue $UserPath -Remove @($Gone)) -ne $UserPath) {
+            Write-Host "Removed the old folder $Gone from your user PATH."
+        }
+    }
+    Write-Host "Putting $InstallDir first on your user PATH..."
+    [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+}
+# This session too, so the check below and anything run next find the new client.
+$env:Path = Set-PathFirst -PathValue (Remove-PathEntry -PathValue $env:Path -Remove $RemoveFromPath) -Dir $InstallDir
 
 # Configure LDM (liferay-docker-manager) auto-discovery to prevent un-whitelisted auto-downloads (#1311)
 [Environment]::SetEnvironmentVariable("LDM_LFR_TUNNEL_BIN", $DestPath, "User")

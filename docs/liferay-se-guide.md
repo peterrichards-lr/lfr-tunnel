@@ -59,9 +59,11 @@ quarantines a client in an old `runningpoc\bin` folder (the default before v1.48
 1. Stop any running tunnel (`lfr-tunnel -stop`) and quit the tray.
 2. Reinstall with the command above, open a new terminal, and run `lfr-tunnel doctor`: it checks
    the install path. Your settings and token in `~/.lfr-tunnel` are kept.
-3. Remove the old copy: delete `~/.ldm/bin/lfr-tunnel` if the installer left it, uninstall a
-   Homebrew or Scoop copy, or delete an old `runningpoc\bin` folder **and remove it from your
-   `PATH`**. If SentinelOne has already quarantined the old copy, leave it.
+3. Remove the old copy: delete `~/.ldm/bin/lfr-tunnel` if the installer left it, or uninstall a
+   Homebrew or Scoop copy. On Windows the installer removes an old `runningpoc\bin` client and takes
+   that folder off your `PATH`, and puts the new folder first (#2611); if it says it could not
+   remove the file, delete it yourself. If SentinelOne has already quarantined the old copy, leave
+   it.
 4. Re-register start-at-login from the new install: start the tray with `lfr-tunnel -gui` and turn
    **Launch on Login** off and on again, and run `lfr-tunnel install-service` if you use the
    background service. Entries made by an older version may still point at the old copy.
@@ -483,4 +485,4 @@ Ngrok is a popular commercial tunnel provider. Note that running raw unsigned ng
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

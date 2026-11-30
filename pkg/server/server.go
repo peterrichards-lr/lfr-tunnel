@@ -176,6 +176,10 @@ type CheckSubdomainResponse struct {
 	Domain      string   `json:"domain,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
 	Suggestions []string `json:"suggestions,omitempty"`
+	// Reservation is what registering this available name would mean for the asker: "yours",
+	// "automatic", "required" (reserve it in the portal first) or "quota" (#2615). Absent when the
+	// name is unavailable, when the answer covers several domains, and from older gateways.
+	Reservation string `json:"reservation,omitempty"`
 }
 
 // ipLimiter wraps a rate.Limiter and a lastSeen timestamp for stale entry cleanup.
@@ -2633,6 +2637,15 @@ func (s *Server) handleCheckSubdomain(w http.ResponseWriter, r *http.Request) {
 	// for the domain it asked about from an older gateway's answer for whichever one it chose.
 	if len(activeDomains) == 1 {
 		resp.Domain = activeDomains[0]
+		if available {
+			standing, err := s.askerReservation(subdomain, activeDomains[0], user, userRec)
+			if err != nil {
+				// Unknown is not absent: leave the field out rather than guess.
+				slog.Error(fmt.Sprintf("[Server] Subdomain check could not decide the asker's reservation: %v", err))
+			} else {
+				resp.Reservation = standing
+			}
+		}
 	}
 
 	if !available {

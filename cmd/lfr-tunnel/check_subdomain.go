@@ -22,10 +22,16 @@ import (
 //
 // Exit status, so a script can branch on it:
 //
-//	0  every domain answered, and the name is available on at least one
+//	0  every domain answered, and you can connect with the name on at least one
 //	1  every domain answered, and the name is available on none
 //	2  anything else: a usage error, no gateway or token configured, the token refused, the
 //	   gateway unreachable, or any one domain that could not be checked
+//	3  every domain answered, and the name is available, but on no domain can you connect with it
+//	   yet: it must be reserved in the portal first, or your reservation quota is full (#2615)
+//
+// 0 used to mean "available", which a user who must reserve first could not connect with: the
+// registration was refused anyway. From a gateway older than #2615, which says nothing about the
+// asker, "available" still exits 0, as it did.
 //
 // 2 wins over 0 on purpose. A domain that could not be checked is unknown, and printing
 // "available" for it -- or exiting as if every answer were in -- would report unknown as absent.
@@ -33,9 +39,10 @@ import (
 const (
 	checkSubdomainCommand = "check-subdomain"
 
-	checkSubdomainAvailable = 0
-	checkSubdomainTaken     = 1
-	checkSubdomainError     = 2
+	checkSubdomainAvailable    = 0
+	checkSubdomainTaken        = 1
+	checkSubdomainError        = 2
+	checkSubdomainNotYetUsable = 3
 )
 
 // lineWriter keeps the first write error instead of dropping it, so a caller can print a run of
@@ -53,9 +60,12 @@ func (l *lineWriter) printf(format string, a ...any) {
 
 // domainResult is one row of output.
 type domainResult struct {
-	label       string
-	status      string
-	available   bool
+	label     string
+	status    string
+	available bool
+	// usable means available AND the asker can connect with it now: not "reserve it first", not
+	// "quota full". An older gateway that says nothing about the asker leaves it equal to available.
+	usable      bool
 	unknown     bool
 	suggestions string
 }
@@ -118,8 +128,9 @@ func parseCheckSubdomainArgs(args []string, cfg *config.ClientConfig, errOut *li
 	fs.Usage = func() {
 		errOut.printf("Usage: lfr-tunnel %s [-config <path>] [-token <token>] <subdomain>\n\n", checkSubdomainCommand)
 		errOut.printf("Checks <subdomain> on every domain the gateway issues tunnels on, with the token\n")
-		errOut.printf("the client already uses. Exit 0: available on at least one; 1: available on none;\n")
-		errOut.printf("2: an error, or a domain that could not be checked.\n\n")
+		errOut.printf("the client already uses. Exit 0: you can connect with it on at least one; 1: available\n")
+		errOut.printf("on none; 2: an error, or a domain that could not be checked; 3: available, but it\n")
+		errOut.printf("must be reserved in the portal first, or your reservation quota is full.\n\n")
 		fs.PrintDefaults()
 	}
 
@@ -192,7 +203,20 @@ func checkOneDomain(cfg *config.ClientConfig, name, domain string, errOut *lineW
 
 	if check.Available {
 		result.available = true
+		result.usable = true
 		result.status = "available"
+		switch check.Reservation {
+		case "yours":
+			result.status = "available -- reserved by you"
+		case "automatic":
+			result.status = "available -- connecting reserves it for you"
+		case "required":
+			result.usable = false
+			result.status = "available, but reserve it in the portal first: " + portalURLForAdvice(cfg, "")
+		case "quota":
+			result.usable = false
+			result.status = "available, but your reservation quota is full"
+		}
 		return result, false, legacy
 	}
 	result.status = "unavailable"
@@ -241,10 +265,11 @@ func reportFatalCheckError(cfg *config.ClientConfig, err error, errOut *lineWrit
 func renderCheckSubdomain(results []domainResult, legacy bool, out, errOut *lineWriter) int {
 	tw := tabwriter.NewWriter(out.w, 0, 0, 2, ' ', 0)
 	table := &lineWriter{w: tw}
-	anyAvailable, anyUnknown := false, false
+	anyAvailable, anyUsable, anyUnknown := false, false, false
 	for _, r := range results {
 		table.printf("%s\t%s\n", r.label, r.status)
 		anyAvailable = anyAvailable || r.available
+		anyUsable = anyUsable || r.usable
 		anyUnknown = anyUnknown || r.unknown
 	}
 	if table.err == nil {
@@ -268,8 +293,10 @@ func renderCheckSubdomain(results []domainResult, legacy bool, out, errOut *line
 		return checkSubdomainError
 	case anyUnknown:
 		return checkSubdomainError
-	case anyAvailable:
+	case anyUsable:
 		return checkSubdomainAvailable
+	case anyAvailable:
+		return checkSubdomainNotYetUsable
 	default:
 		return checkSubdomainTaken
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"lfr-tunnel/pkg/db"
 )
@@ -104,4 +105,94 @@ func (s *Server) availableSuggestions(candidates []string, domains []string, use
 		}
 	}
 	return out
+}
+
+// What registering an available name would mean for the asker (#2615). "available" is about the
+// NAME; these are about the USER asking, and are answered separately so that neither question
+// silently becomes the other.
+const (
+	// reservationYours: the asker holds it (live, or their own within quarantine); registering
+	// uses it.
+	reservationYours = "yours"
+	// reservationAutomatic: registering reserves it for the asker.
+	reservationAutomatic = "automatic"
+	// reservationRequired: the asker's role cannot reserve on registration, so it must be
+	// reserved in the portal first, or registration is refused (subdomainMustBeReserved).
+	reservationRequired = "required"
+	// reservationQuota: registering would reserve it, but the asker's quota is full
+	// (subdomainQuotaReachedMessage).
+	reservationQuota = "quota"
+)
+
+// askerReservation says what registering an available subdomain on domain would mean for user.
+// It mirrors resolveSubdomainReservations and createSubdomainReservations exactly, but only reads:
+// the registration path deletes a lapsed row as it goes, and a check must change nothing.
+//
+// Only meaningful for a name subdomainAvailability reported available, so a live or quarantined
+// reservation held by someone else never reaches here. "" when this gateway keeps no reservations.
+func (s *Server) askerReservation(subdomain, domain string, user, userRec *db.User) (string, error) {
+	if s.db == nil {
+		return "", nil
+	}
+	prefix := strings.ToLower(strings.TrimSpace(subdomain))
+	existing, err := s.db.GetSubdomainReservationByName(prefix, domain)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return "", fmt.Errorf("%w: %v", errReservationsUnreadable, err)
+	}
+	if existing != nil {
+		switch s.standingOf(existing) {
+		case reservationLive:
+			if existing.UserID == user.ID {
+				return reservationYours, nil
+			}
+		case reservationQuarantined:
+			if existing.UserID == user.ID {
+				// Re-reserved on registration, with no role check, but within the quota.
+				if s.reservationQuotaFull(user, userRec) {
+					return reservationQuota, nil
+				}
+				return reservationYours, nil
+			}
+		case reservationLapsed:
+			// Re-reserved on registration by whoever asks, with no role check.
+			if s.reservationQuotaFull(user, userRec) {
+				return reservationQuota, nil
+			}
+			return reservationAutomatic, nil
+		}
+	}
+	if !s.canUserAutoReserve(userRec) {
+		return reservationRequired, nil
+	}
+	if s.reservationQuotaFull(user, userRec) {
+		return reservationQuota, nil
+	}
+	return reservationAutomatic, nil
+}
+
+// reservationQuotaFull reports whether reserving one more subdomain would exceed user's quota, by
+// the count createSubdomainReservations uses: live subdomain reservations, custom domains apart.
+func (s *Server) reservationQuotaFull(user, userRec *db.User) bool {
+	limit := s.cfg.DefaultMaxReservations
+	if userRec != nil {
+		limit = s.getUserMaxReservations(userRec)
+	}
+	if limit < 0 {
+		return false
+	}
+	list, err := s.db.ListSubdomainReservationsByUserID(user.ID)
+	if err != nil {
+		return false
+	}
+	active := 0
+	now := time.Now()
+	for _, res := range list {
+		if res.Subdomain == "" {
+			continue
+		}
+		if res.ExpiresAt == nil || res.ExpiresAt.After(now) {
+			active++
+		}
+	}
+	return active+1 > limit
 }

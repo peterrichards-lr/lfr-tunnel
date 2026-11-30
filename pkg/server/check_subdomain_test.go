@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,5 +184,135 @@ func TestCheckSubdomain_AnEdgeSaysItCannotAnswer(t *testing.T) {
 	code, _ := checkSubdomainVia(t, srv, "subdomain=acme-poc")
 	if code != http.StatusMisdirectedRequest {
 		t.Errorf("status %d, want 421: an edge never examined the token, so 401 would blame it", code)
+	}
+}
+
+// #2615: "available" is about the name. Whether the asker can then connect with it -- their own
+// reservation, reserved for them on registration, refused until they reserve it in the portal, or
+// refused for quota -- is answered separately, by the same rules registration applies.
+func TestCheckSubdomain_SaysWhatRegisteringMeansForTheAsker(t *testing.T) {
+	yesterday := time.Now().Add(-24 * time.Hour)
+	monthAgo := time.Now().Add(-30 * 24 * time.Hour)
+	cases := []struct {
+		name      string
+		autoRes   bool
+		maxRes    int
+		query     string
+		want      string
+		wantAvail bool
+	}{
+		{"own live reservation", false, 5, "mine", reservationYours, true},
+		{"own reservation in quarantine", false, 5, "mine-q", reservationYours, true},
+		{"free, role cannot auto-reserve", false, 5, "free", reservationRequired, true},
+		{"free, role may auto-reserve", true, 5, "free", reservationAutomatic, true},
+		{"free, quota full", true, 1, "free", reservationQuota, true},
+		{"lapsed: re-reserved with no role check", false, 5, "lapsed", reservationAutomatic, true},
+		{"lapsed, quota full", false, 1, "lapsed", reservationQuota, true},
+		{"someone else's: unavailable, nothing to say about the asker", true, 5, "theirs", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newCheckSubdomainServer(t)
+			srv.cfg.SubdomainQuarantineDays = 7
+			srv.cfg.AllowClientAutoReservation = tc.autoRes
+			srv.cfg.DefaultMaxReservations = tc.maxRes
+			for _, r := range []*db.SubdomainReservation{
+				{UserID: "asker@example.com", Subdomain: "mine", Domain: "example.se"},
+				{UserID: "asker@example.com", Subdomain: "mine-q", Domain: "example.se", ExpiresAt: &yesterday},
+				{UserID: "other@example.com", Subdomain: "lapsed", Domain: "example.se", ExpiresAt: &monthAgo},
+				{UserID: "other@example.com", Subdomain: "theirs", Domain: "example.se"},
+			} {
+				if err := srv.db.CreateSubdomainReservation(r); err != nil {
+					t.Fatalf("CreateSubdomainReservation: %v", err)
+				}
+			}
+
+			code, resp := checkSubdomainVia(t, srv, "subdomain="+tc.query+"&domain=example.se")
+			if code != http.StatusOK {
+				t.Fatalf("status %d", code)
+			}
+			if resp.Available != tc.wantAvail || resp.Reservation != tc.want {
+				t.Errorf("got available=%v reservation=%q, want available=%v reservation=%q",
+					resp.Available, resp.Reservation, tc.wantAvail, tc.want)
+			}
+		})
+	}
+}
+
+// A check changes nothing: registration deletes a lapsed row as it goes, the check must not.
+func TestCheckSubdomain_AskerAnswerIsReadOnly(t *testing.T) {
+	srv := newCheckSubdomainServer(t)
+	srv.cfg.SubdomainQuarantineDays = 7
+	monthAgo := time.Now().Add(-30 * 24 * time.Hour)
+	if err := srv.db.CreateSubdomainReservation(&db.SubdomainReservation{UserID: "other@example.com", Subdomain: "lapsed", Domain: "example.se", ExpiresAt: &monthAgo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, resp := checkSubdomainVia(t, srv, "subdomain=lapsed&domain=example.se"); resp.Reservation == "" {
+		t.Fatalf("no asker answer for a lapsed name: %+v", resp)
+	}
+	if r, err := srv.db.GetSubdomainReservationByName("lapsed", "example.se"); err != nil || r == nil {
+		t.Errorf("the check removed the lapsed reservation (%v, %v)", r, err)
+	}
+}
+
+// The asker answer is a prediction of registration, so each one is checked against a real
+// registration of the same name by the same user: "yours" and "automatic" register, "required"
+// and "quota" are refused with exactly the refusal they name.
+func TestCheckSubdomain_AskerAnswerMatchesRegistration(t *testing.T) {
+	monthAgo := time.Now().Add(-30 * 24 * time.Hour)
+	cases := []struct {
+		name    string
+		autoRes bool
+		maxRes  int
+		query   string
+		want    string
+		refusal string
+	}{
+		{"yours", false, 5, "mine", reservationYours, ""},
+		{"automatic", true, 5, "free", reservationAutomatic, ""},
+		{"automatic for a lapsed name", false, 5, "lapsed", reservationAutomatic, ""},
+		{"required", false, 5, "free", reservationRequired, subdomainMustBeReserved},
+		{"quota", true, 1, "free", reservationQuota, subdomainQuotaReachedMessage},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newCheckSubdomainServer(t)
+			srv.cfg.Domains = []string{"example.se"} // the check and the registration must be about one domain
+			srv.cfg.SubdomainQuarantineDays = 7
+			srv.cfg.AllowClientAutoReservation = tc.autoRes
+			srv.cfg.DefaultMaxReservations = tc.maxRes
+			for _, r := range []*db.SubdomainReservation{
+				{UserID: "asker@example.com", Subdomain: "mine", Domain: "example.se"},
+				{UserID: "other@example.com", Subdomain: "lapsed", Domain: "example.se", ExpiresAt: &monthAgo},
+			} {
+				if err := srv.db.CreateSubdomainReservation(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, check := checkSubdomainVia(t, srv, "subdomain="+tc.query+"&domain=example.se")
+			if check.Reservation != tc.want {
+				t.Fatalf("check said %q, want %q", check.Reservation, tc.want)
+			}
+
+			body, err := json.Marshal(RegisterRequest{SubdomainPrefix: tc.query, Ports: []PortMapping{{LocalPort: 8080}}, AuthToken: checkSubdomainTestToken})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "http://tunnel.example.se/api/register", bytes.NewReader(body))
+			req.Host = "tunnel.example.se"
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+
+			if tc.refusal == "" {
+				if rec.Code != http.StatusOK {
+					t.Errorf("check said %q, but registration answered %d: %s", check.Reservation, rec.Code, rec.Body.String())
+				}
+				return
+			}
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tc.refusal) {
+				t.Errorf("check said %q, but registration answered %d: %s (want 403 %q)", check.Reservation, rec.Code, rec.Body.String(), tc.refusal)
+			}
+		})
 	}
 }

@@ -637,6 +637,18 @@ naming rules: 3 to 63 letters, digits and hyphens, not starting or ending with a
 a reserved word. Your own reservation
 does not count against you. Suggestions are names the gateway has checked the same way.
 
+For an available name the gateway also says what connecting with it would mean for **you**, by the
+same rules registration applies (#2615):
+
+| Shown | Meaning |
+| --- | --- |
+| `available -- reserved by you` | It is your reservation. |
+| `available -- connecting reserves it for you` | Your role may reserve on connect; it will be reserved for you. |
+| `available, but reserve it in the portal first` | Your role must reserve names in the portal before using them; connecting now is refused. |
+| `available, but your reservation quota is full` | Connecting would reserve it, and you have no reservations left. |
+
+An older gateway does not say, and the name is shown as plain `available`.
+
 `check-subdomain` must be the first argument. Its own flags go after it, before or after the
 name:
 
@@ -647,9 +659,13 @@ The exit status is meant for scripts:
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Every domain answered, and the name is available on at least one. |
+| `0` | Every domain answered, and you can connect with the name on at least one. |
 | `1` | Every domain answered, and the name is available on none. |
 | `2` | Anything else: no gateway or token configured, the token not accepted, the gateway unreachable, or any one domain that could not be checked. |
+| `3` | Every domain answered, and the name is available, but on none can you connect with it yet: reserve it in the portal first, or free up your reservation quota. |
+
+Before #2615, `0` meant only "available", including names you would then be refused. From an older
+gateway, which says nothing about you, an available name still exits `0`.
 
 A domain that could not be checked is printed as `unknown`, never as `available`, and makes the
 exit status `2` even when another domain is available.
@@ -659,9 +675,8 @@ it, exactly as it does when a tunnel's registration is refused. A regional edge 
 this question, so pointing the client at one (`LFT_SERVER_URL`) prints the control plane's
 address instead.
 
-Availability is a snapshot. Whether **you** may then use the name is decided when the tunnel
-registers. Your gateway may require a reservation made in the portal first, and your
-reservation quota applies. `check-subdomain` checks neither.
+Availability is a snapshot: the tunnel's registration decides. Between the check and the
+registration another user can take the name, or your reservations can change.
 
 An older gateway ignores the domain it is asked about and checks only the one it would assign
 you. The client prints that answer without a domain and says so. Such a gateway also misses

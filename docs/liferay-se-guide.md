@@ -153,8 +153,10 @@ lfr-tunnel check-subdomain your-name-se
 ```
 
 Each of the gateway's domains is listed as `available` or `unavailable`, with suggestions for any
-domain where the name is taken. The exit status is `0` if the name is free on at least one domain,
-`1` if it is free on none, and `2` if the check itself failed. See
+domain where the name is taken. An available name also says whether you can use it straight away
+or must reserve it in the portal first. The exit status is `0` if you can connect with the name on
+at least one domain, `1` if it is free on none, `2` if the check itself failed, and `3` if it is
+free but you must reserve it first (or your reservation quota is full). See
 [Checking a subdomain before you use it](client_configuration.md#checking-a-subdomain-before-you-use-it).
 
 ---

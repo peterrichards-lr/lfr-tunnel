@@ -355,3 +355,49 @@ func TestCheckSubdomain_Usage(t *testing.T) {
 		}
 	}
 }
+
+// #2615: "available" is about the name; the gateway also says what registering it means for the
+// asker. A name the asker must reserve first is not something they can connect with, so it no
+// longer exits 0 -- it exits 3, and says what to do.
+func TestCheckSubdomain_SaysWhatItMeansForYou(t *testing.T) {
+	answer := func(byDomain map[string]string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			sub, dom := r.URL.Query().Get("subdomain"), r.URL.Query().Get("domain")
+			writeJSON(t, w, http.StatusOK, map[string]any{"available": true, "subdomain": sub, "domain": dom, "reservation": byDomain[dom]})
+		}
+	}
+	cases := []struct {
+		name     string
+		byDomain map[string]string
+		wantExit int
+		wantOut  []string
+	}{
+		{"yours", map[string]string{"lfr-demo.se": "yours"}, checkSubdomainAvailable, []string{"reserved by you"}},
+		{"automatic", map[string]string{"lfr-demo.se": "automatic"}, checkSubdomainAvailable, []string{"connecting reserves it for you"}},
+		{"required everywhere", map[string]string{"lfr-demo.se": "required"}, checkSubdomainNotYetUsable, []string{"reserve it in the portal first"}},
+		{"quota everywhere", map[string]string{"lfr-demo.se": "quota"}, checkSubdomainNotYetUsable, []string{"quota is full"}},
+		{"required on one, yours on another", map[string]string{"lfr-demo.se": "required", "lfr-demo.online": "yours"}, checkSubdomainAvailable, []string{"reserve it in the portal first", "reserved by you"}},
+		{"older gateway says nothing about the asker", map[string]string{}, checkSubdomainAvailable, []string{"available"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			domains := []string{"lfr-demo.se"}
+			if len(c.byDomain) > 1 {
+				domains = []string{"lfr-demo.se", "lfr-demo.online"}
+			}
+			g := &fakeGateway{domains: domains}
+			g.answer = answer(c.byDomain)
+			srv := g.start(t)
+
+			code, out, _ := runCheck(t, checkCfg(srv.URL), "acme-poc")
+			if code != c.wantExit {
+				t.Errorf("exit %d, want %d\n%s", code, c.wantExit, out)
+			}
+			for _, w := range c.wantOut {
+				if !strings.Contains(out, w) {
+					t.Errorf("output does not say %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}

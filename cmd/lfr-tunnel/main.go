@@ -278,19 +278,14 @@ func main() {
 	// Resolve subdomain prefix early (so background, stop, status checks know the subdomain name)
 	sub := cfg.Subdomain
 	if sub == "" {
-		hostname, err := os.Hostname()
-		if err == nil && hostname != "" {
-			sub = strings.ToLower(hostname)
-			if idx := strings.Index(sub, "."); idx != -1 {
-				sub = sub[:idx]
-			}
-			sub = strings.ReplaceAll(sub, " ", "-")
-			sub = strings.ReplaceAll(sub, "_", "-")
-		} else {
-			sub = "se-dev"
-		}
+		// The machine's name, as the first choice; see implicit_subdomain.go for what happens
+		// when the gateway refuses it as unreserved (#2616).
+		sub = hostnameSubdomain(os.Hostname())
 	}
 	sub = strings.ToLower(strings.TrimSpace(sub))
+	if cfg.Subdomain == "" {
+		implicitSubdomain = sub
+	}
 
 	// Execute utility subcommands early (e.g., -version, install-gui-service) before network region resolution
 	if executeSubcommands(cfg, sub, subdomainFlagPassed) {
@@ -549,7 +544,10 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	regResp := performRegistrationHandshake(cfg, portMappings, sub, engine.AddedHeaders)
+	regResp, registeredSub := performRegistrationHandshake(cfg, portMappings, sub, engine.AddedHeaders)
+	// The name actually registered: the user's reserved one when the machine's name was refused
+	// (#2616). Everything after this -- the state file, failover, failback -- uses it.
+	sub = registeredSub
 
 	// The FIRST registration, not only the reconnects applySession covers. Without this the
 	// Inspector would show the real access control from the second gateway onwards and a
@@ -2081,8 +2079,12 @@ func portalURLForAdvice(cfg *config.ClientConfig, reported string) string {
 // performRegistrationHandshake registers and exits the process on any failure. Only
 // correct for the initial registration at startup, where there is no established
 // tunnel to preserve and nothing to fall back to.
-func performRegistrationHandshake(cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) *client.RegisterResponse {
-	regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
+//
+// It returns the subdomain it registered with. That is sub, except when sub was only the
+// machine's name and the gateway refused it as unreserved: then the user's one reserved
+// subdomain is tried instead, or the advice says what to do (#2616).
+func performRegistrationHandshake(cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, string) {
+	regResp, sub, failure := registerWithReservedFallback(cfg, portMappings, sub, addedHeaders)
 	if failure != nil {
 		slog.Info(fmt.Sprintf("[Error] Failed to register: %v\n", failure.err))
 		for _, line := range failure.advice {
@@ -2090,7 +2092,7 @@ func performRegistrationHandshake(cfg *config.ClientConfig, portMappings []clien
 		}
 		os.Exit(1)
 	}
-	return regResp
+	return regResp, sub
 }
 
 func getPIDFilePath(subdomain string) (string, error) {
@@ -2294,6 +2296,16 @@ func handleBackground(sub string) {
 		}
 		os.Exit(1)
 	case backgroundRegistered:
+		// The tunnel may have registered under the user's reserved subdomain rather than the
+		// machine's name it was started with (#2616). The PID file and the commands printed
+		// below follow the name it actually holds, or -stop -subdomain <that name> finds nothing.
+		if res.state != nil && res.state.Subdomain != "" && res.state.Subdomain != sub {
+			if err := renamePIDFileIfOwned(sub, res.state.Subdomain, cmd.Process.Pid); err != nil {
+				slog.Info(fmt.Sprintf("[Warning] Could not rename the PID file to '%s': %v\n", res.state.Subdomain, err))
+			}
+			slog.Info(fmt.Sprintf("[Client] Registered as '%s': this machine's name '%s' is not reserved for you.\n", res.state.Subdomain, sub))
+			sub = res.state.Subdomain
+		}
 		for _, u := range res.state.PublicURLs {
 			slog.Info(fmt.Sprintf("[Client] Registered: %s\n", u))
 		}
@@ -3370,7 +3382,7 @@ func logStartupConfiguration(cfg *config.ClientConfig, mappings []client.PortMap
 		fmt.Sprintf("  pinned         %s", pinned),
 		fmt.Sprintf("  ports          %s%s", portList, facts.portSource),
 		fmt.Sprintf("  preserve_host  %s", preserveHostSummary(cfg)),
-		fmt.Sprintf("  subdomain      %s", subdomainOrNone(cfg.Subdomain)),
+		fmt.Sprintf("  subdomain      %s", subdomainSummary(cfg.Subdomain, implicitSubdomain)),
 		fmt.Sprintf("  config file    %s", configFile),
 		// The source, never the value (#1758). Which of five places supplied the token is
 		// the question behind "it says I am not authenticated", and it is answerable from
@@ -3397,13 +3409,6 @@ func logStartupConfiguration(cfg *config.ClientConfig, mappings []client.PortMap
 func tokenSourceOrNone(s string) string {
 	if s == "" {
 		return "nowhere -- no token was found"
-	}
-	return s
-}
-
-func subdomainOrNone(s string) string {
-	if s == "" {
-		return "(auto-assigned)"
 	}
 	return s
 }

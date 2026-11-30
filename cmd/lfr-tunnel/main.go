@@ -2303,7 +2303,7 @@ func handleBackground(sub string) {
 			if err := renamePIDFileIfOwned(sub, res.state.Subdomain, cmd.Process.Pid); err != nil {
 				slog.Info(fmt.Sprintf("[Warning] Could not rename the PID file to '%s': %v\n", res.state.Subdomain, err))
 			}
-			slog.Info(fmt.Sprintf("[Client] Registered as '%s': this machine's name '%s' is not reserved for you.\n", res.state.Subdomain, sub))
+			slog.Info(fmt.Sprintf("[Client] Registered as '%s', your reserved subdomain: this machine's name '%s' is not one of your reservations.\n", res.state.Subdomain, sub))
 			sub = res.state.Subdomain
 		}
 		for _, u := range res.state.PublicURLs {

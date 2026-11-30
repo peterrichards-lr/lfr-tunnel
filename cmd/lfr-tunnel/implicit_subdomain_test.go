@@ -85,7 +85,9 @@ func withReservations(t *testing.T, implicit string, names []string, err error) 
 	return &calls
 }
 
-func TestUnreservedMachineNameFallsBackToTheOneReservedSubdomain(t *testing.T) {
+// #2619: with exactly one reservation that is not the machine's name, it is used straight away --
+// no refused attempt with the machine's name first.
+func TestOneReservationIsUsedWithoutARefusedAttempt(t *testing.T) {
 	srv, asked := reserveFirstGateway(t, "mine")
 	withReservations(t, "liferay", []string{"mine"}, nil)
 
@@ -97,22 +99,49 @@ func TestUnreservedMachineNameFallsBackToTheOneReservedSubdomain(t *testing.T) {
 	if sub != "mine" || resp.SubdomainPrefix != "mine" {
 		t.Errorf("registered as %q (response %q), want the reserved 'mine'", sub, resp.SubdomainPrefix)
 	}
-	if got := strings.Join(asked(), ","); got != "liferay,mine" {
-		t.Errorf("asked for %q, want the machine's name first and then the reservation", got)
+	if got := strings.Join(asked(), ","); got != "mine" {
+		t.Errorf("asked for %q, want only 'mine': the machine's name must not be tried and refused first", got)
 	}
 }
 
-func TestMachineNameThatIsAcceptedNeedsNoReservations(t *testing.T) {
+// The machine's name is kept whenever it is one of the user's reservations, however many they hold.
+func TestMachineNameIsKeptWhenItIsReserved(t *testing.T) {
 	srv, asked := reserveFirstGateway(t, "liferay")
-	calls := withReservations(t, "liferay", []string{"mine"}, nil)
+	withReservations(t, "liferay", []string{"liferay", "mine"}, nil)
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
 	_, sub, failure := registerWithReservedFallback(cfg, nil, "liferay", nil)
 	if failure != nil || sub != "liferay" {
-		t.Fatalf("got sub %q, failure %v; want the machine's name, unchanged", sub, failure)
+		t.Fatalf("got sub %q, failure %v; want the machine's name", sub, failure)
 	}
-	if *calls != 0 || len(asked()) != 1 {
-		t.Errorf("reservations listed %d times, %d registrations; want neither touched when the name is accepted", *calls, len(asked()))
+	if got := strings.Join(asked(), ","); got != "liferay" {
+		t.Errorf("asked for %q, want only the machine's name", got)
+	}
+}
+
+// A role that may auto-reserve, with no reservations yet: the machine's name is asked for and
+// accepted, exactly as before #2616.
+func TestNoReservationsStillTriesTheMachineName(t *testing.T) {
+	srv, asked := reserveFirstGateway(t, "liferay")
+	withReservations(t, "liferay", nil, nil)
+
+	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
+	if _, sub, failure := registerWithReservedFallback(cfg, nil, "liferay", nil); failure != nil || sub != "liferay" {
+		t.Fatalf("got sub %q, failure %v; want the machine's name", sub, failure)
+	}
+	if len(asked()) != 1 {
+		t.Errorf("%d registrations, want one", len(asked()))
+	}
+}
+
+// The list could not be read: behave exactly as a client that never looked.
+func TestUnreadableReservationsFallBackToTheMachineName(t *testing.T) {
+	srv, _ := reserveFirstGateway(t, "liferay")
+	withReservations(t, "liferay", nil, errors.New("gateway unreachable"))
+
+	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
+	if _, sub, failure := registerWithReservedFallback(cfg, nil, "liferay", nil); failure != nil || sub != "liferay" {
+		t.Fatalf("got sub %q, failure %v; want the machine's name", sub, failure)
 	}
 }
 
@@ -145,18 +174,19 @@ func TestCustomDomainIsNeverReplaced(t *testing.T) {
 	}
 }
 
-// Only the reserve-first refusal falls back. A quota, consent or token refusal is a different
-// problem, and trying another name would hide it.
-func TestOtherRefusalsDoNotFallBack(t *testing.T) {
+// Only the reserve-first refusal gets the reservation advice. A quota, consent or token refusal is
+// a different problem, and its own advice must stand.
+func TestOtherRefusalsKeepTheirOwnAdvice(t *testing.T) {
 	srv := registrationServer(t, http.StatusForbidden, `{"status":"error","error":"Subdomain reservation limit reached"}`, nil)
-	calls := withReservations(t, "liferay", []string{"mine"}, nil)
+	withReservations(t, "liferay", nil, nil)
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-	if _, _, failure := registerWithReservedFallback(cfg, nil, "liferay", nil); failure == nil {
+	_, _, failure := registerWithReservedFallback(cfg, nil, "liferay", nil)
+	if failure == nil {
 		t.Fatal("expected the refusal")
 	}
-	if *calls != 0 {
-		t.Error("a refusal other than reserve-first must not trigger the fallback")
+	if strings.Contains(adviceText(failure), "No subdomain was given") {
+		t.Errorf("a refusal other than reserve-first got the reservation advice:\n%s", adviceText(failure))
 	}
 }
 

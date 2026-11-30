@@ -34,7 +34,7 @@ echo "Pulling latest master..."
 git pull origin master
 
 echo "Creating release branch..."
-git checkout -b release/$NEW_VERSION
+git checkout -b "release/$NEW_VERSION"
 
 echo "Updating pkg/config/version.go..."
 sed -i.bak -e "s/var Version = \".*\"/var Version = \"$NEW_VERSION\"/" pkg/config/version.go
@@ -84,6 +84,17 @@ else:
             json.dump(data, f, indent=2)
             f.write('\n')
         print('Added $NEW_VERSION to whats-new.json')
+
+# Trim on every path (#2625). The release procedure pre-inserts a curated entry, which takes the
+# 'already present' branch above; trimming only where the entry is added let the list grow past
+# the 5 TestVersionSync allows, and the release push was refused.
+with open(path, 'r') as f:
+    current = json.load(f)
+if len(current) > 5:
+    with open(path, 'w') as f:
+        json.dump(current[:5], f, indent=2)
+        f.write('\n')
+    print('Trimmed whats-new.json to the 5 most recent releases.')
 "
 
 echo "Committing changes..."
@@ -91,7 +102,7 @@ git add pkg/config/version.go pkg/server/static/whats-new.json
 git commit -m "chore: bump version to $NEW_VERSION"
 
 echo "Pushing branch..."
-git push -u origin release/$NEW_VERSION
+git push -u origin "release/$NEW_VERSION"
 
 echo "Creating auto-merging PR..."
 gh pr create --title "chore: bump version to $NEW_VERSION" --body "Automated release bump to $NEW_VERSION." --label no-issue-needed

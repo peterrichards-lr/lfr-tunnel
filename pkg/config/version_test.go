@@ -34,7 +34,7 @@ func TestVersionSync(t *testing.T) {
 	}
 
 	if len(whatsNew) > 5 {
-		t.Errorf("whats-new.json contains %d releases; maximum allowed is 5 to prevent unbounded growth. Run 'python3 scripts/trim-whatsnew.py' to fix.", len(whatsNew))
+		t.Errorf("whats-new.json contains %d releases; maximum allowed is 5 to prevent unbounded growth. scripts/create-release-tag.sh keeps the 5 most recent; delete the oldest entries.", len(whatsNew))
 	}
 
 	if Version != whatsNew[0].Version {

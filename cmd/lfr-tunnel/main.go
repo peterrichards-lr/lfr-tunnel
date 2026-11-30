@@ -352,6 +352,9 @@ func main() {
 	}
 
 	if *guiFlag {
+		if relaunchTrayDetached(os.Args[1:], os.Getenv) {
+			return
+		}
 		gui.StartGUI(cfg, !*noAutoConnect)
 		return
 	}
@@ -652,6 +655,12 @@ func main() {
 	// 6. Run Client and wait for signals
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	// Windows cannot deliver a Ctrl+C to a detached process, so -stop asks through a file (#2609).
+	if lifecycleGOOS == goosWindowsName {
+		if path, err := client.TunnelStopRequestPath(stateName); err == nil {
+			startStopRequestWatcher(ctx, path, sigs)
+		}
+	}
 	go func() {
 		<-sigs
 		slog.Info("[Client] Shutdown signal received, notifying gateway before closing tunnel... (press Ctrl+C again to force quit immediately)")
@@ -2355,19 +2364,25 @@ func handleStop(sub string, targetSpecific bool) {
 		}
 
 		slog.Info(fmt.Sprintf("[Client] Stopping background tunnel for subdomain '%s' (PID: %d)...\n", s, pid))
-		_ = proc.Signal(syscall.SIGINT) //nolint:errcheck
+		// Windows cannot send another process a Ctrl+C, so the tunnel is asked through its
+		// stop-request file and given time to deregister (#2609). Elsewhere, SIGINT does it.
+		budget := 2 * time.Second
+		if lifecycleGOOS == goosWindowsName {
+			budget = windowsStopWait
+			if err := requestStop(s); err != nil {
+				slog.Info(fmt.Sprintf("[Warning] Could not ask the tunnel to stop: %v\n", err))
+			}
+		} else if err := proc.Signal(syscall.SIGINT); err != nil {
+			slog.Debug("could not signal the tunnel", "pid", pid, "error", err)
+		}
 
-		for i := 0; i < 10; i++ {
-			time.Sleep(200 * time.Millisecond)
-			if !isPIDRunning(pid) {
-				break
+		if !waitForExit(func() bool { return isPIDRunning(pid) }, budget, 200*time.Millisecond) {
+			slog.Info(fmt.Sprintf("[Client] Process %d did not stop within %s. Force terminating...\n", pid, budget))
+			if err := proc.Kill(); err != nil {
+				slog.Info(fmt.Sprintf("[Warning] Could not terminate process %d: %v\n", pid, err))
 			}
 		}
-
-		if isPIDRunning(pid) {
-			slog.Info(fmt.Sprintf("[Client] Process %d did not respond to SIGINT. Force terminating...\n", pid))
-			_ = proc.Kill() //nolint:errcheck
-		}
+		clearStopRequest(s)
 		pidPath, _err := getPIDFilePath(s)
 		_ = _err               //nolint:errcheck
 		_ = os.Remove(pidPath) //nolint:errcheck
@@ -2392,9 +2407,13 @@ func handleStop(sub string, targetSpecific bool) {
 // Silent when there is no tray, and explicit when there is: a command that closes a window
 // should say that it did.
 func stopTray() {
-	path, err := client.GUIPIDPath()
+	if !trayStopWanted(os.Getenv) {
+		// The tray ran this -stop for its own Disconnect (#2621).
+		return
+	}
+	path, err := trayPIDPath()
 	if err != nil {
-		slog.Info(fmt.Sprintf("[Warning] Could not resolve the menu-bar app's lock file: %v", err))
+		slog.Info(fmt.Sprintf("[Warning] Could not resolve the %s's lock file: %v", trayName(), err))
 		return
 	}
 	data, err := os.ReadFile(path)
@@ -2413,21 +2432,22 @@ func stopTray() {
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
-		slog.Info(fmt.Sprintf("[Warning] Could not address the menu-bar app (PID %d): %v", pid, err))
+		slog.Info(fmt.Sprintf("[Warning] Could not address the %s (PID %d): %v", trayName(), pid, err))
 		return
 	}
 
-	slog.Info(fmt.Sprintf("[Client] Closing the menu-bar app (PID: %d)...", pid))
-	if err := proc.Signal(syscall.SIGINT); err != nil {
-		slog.Info(fmt.Sprintf("[Warning] Could not signal the menu-bar app: %v", err))
-	}
-	for i := 0; i < 20 && isPIDRunning(pid); i++ {
-		time.Sleep(100 * time.Millisecond)
+	slog.Info(fmt.Sprintf("[Client] Closing the %s (PID: %d)...", trayName(), pid))
+	// The tray holds nothing to clean up on exit (it installs no signal handler), so on Windows,
+	// where no signal can be sent, it is simply ended rather than waited on (#2609).
+	if lifecycleGOOS != goosWindowsName {
+		if err := proc.Signal(syscall.SIGINT); err != nil {
+			slog.Debug("could not signal the tray", "pid", pid, "error", err)
+		}
+		waitForExit(func() bool { return isPIDRunning(pid) }, 2*time.Second, 100*time.Millisecond)
 	}
 	if isPIDRunning(pid) {
-		slog.Info("[Client] The menu-bar app did not respond to SIGINT. Force terminating...")
 		if err := proc.Kill(); err != nil {
-			slog.Info(fmt.Sprintf("[Warning] Could not terminate the menu-bar app: %v", err))
+			slog.Info(fmt.Sprintf("[Warning] Could not close the %s: %v", trayName(), err))
 			return
 		}
 	}

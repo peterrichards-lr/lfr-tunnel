@@ -86,3 +86,18 @@ func ActiveTunnelPIDFiles() (map[string]string, error) {
 	}
 	return out, nil
 }
+
+// stopRequestSuffix follows a tunnel's pid file name. It does not end in pidSuffix, so
+// TunnelPIDFileSubdomain never mistakes a stop request for a pid file.
+const stopRequestSuffix = ".stop"
+
+// TunnelStopRequestPath is the file `-stop` creates to ask a background tunnel to shut down on
+// Windows, where one process cannot send another a Ctrl+C (#2609). The tunnel watches for it and
+// takes the same path as a Ctrl+C, deregistering from the gateway before it exits.
+func TunnelStopRequestPath(subdomain string) (string, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, TunnelPIDFileName(subdomain)+stopRequestSuffix), nil
+}

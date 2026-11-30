@@ -20,6 +20,7 @@ import (
 	"github.com/gogpu/systray"
 	"lfr-tunnel/pkg/client"
 	"lfr-tunnel/pkg/config"
+	"lfr-tunnel/pkg/osutil"
 )
 
 const (
@@ -804,8 +805,19 @@ func startClient() error {
 	if err != nil {
 		return fmt.Errorf("resolving executable path: %w", err)
 	}
-	cmd := exec.Command(execPath, clientArgsForConnect(os.Args[1:])...) //nolint:gosec
+	// Hidden: the tray is detached and has no console, so a console program it starts would
+	// otherwise open a window of its own on Windows (#2610).
+	cmd := osutil.HiddenCommand(execPath, clientArgsForConnect(os.Args[1:])...)
 	return cmd.Start()
+}
+
+// trayStopCommand is Disconnect's `-stop`. It is marked so that -stop leaves this tray running:
+// -stop closes the tray when a user types it (#2128), and without the mark it closed the very
+// tray that asked (#2621).
+func trayStopCommand(execPath, sub string) *exec.Cmd {
+	cmd := osutil.HiddenCommand(execPath, "-stop", "-subdomain", sub)
+	cmd.Env = append(os.Environ(), client.StopKeepsTrayEnv+"=1")
+	return cmd
 }
 
 // autoConnectOnStart decides whether starting the tray should also bring the tunnel up (#2076).
@@ -835,8 +847,9 @@ func handleToggle(cfg *config.ClientConfig) {
 		slog.Error("Failed to resolve executable path", "error", err)
 		return
 	}
-	cmd := exec.Command(execPath, "-stop", "-subdomain", sub)
-	_ = cmd.Run() //nolint:errcheck
+	if err := trayStopCommand(execPath, sub).Run(); err != nil {
+		slog.Error("Failed to stop the tunnel", "error", err)
+	}
 }
 
 func handleCopyURLString(urlStr string) {
@@ -845,7 +858,7 @@ func handleCopyURLString(urlStr string) {
 	case osDarwin:
 		cmd = exec.Command("pbcopy")
 	case osWindows:
-		cmd = exec.Command("clip")
+		cmd = osutil.HiddenCommand("clip")
 	case osLinux:
 		cmd = exec.Command("xclip", "-selection", "clipboard")
 	default:
@@ -898,7 +911,7 @@ func handleCopyLogsToClipboard(cfg *config.ClientConfig) {
 	case osDarwin:
 		cmd = exec.Command("pbcopy")
 	case osWindows:
-		cmd = exec.Command("clip")
+		cmd = osutil.HiddenCommand("clip")
 	case osLinux:
 		cmd = exec.Command("xclip", "-selection", "clipboard")
 	default:

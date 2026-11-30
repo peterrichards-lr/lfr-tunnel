@@ -146,3 +146,25 @@ func removePIDFileIfOwned(sub string, pid int) {
 		}
 	}
 }
+
+// renamePIDFileIfOwned moves the pidfile from one subdomain's name to another's, when it still
+// names pid. The tunnel registered under a different name than it was started with -- the user's
+// reserved subdomain, because the machine's name was not reserved (#2616) -- and -stop and -status
+// look the pidfile up by the name the tunnel holds.
+//
+// A rename of the record handleBackground already wrote, not a second way of recording a client:
+// writePID stays the only writer (TestTheOnlyPIDFileWriterIsHandleBackground).
+func renamePIDFileIfOwned(from, to string, pid int) error {
+	if cur, err := readPID(from); err != nil || cur != pid {
+		return fmt.Errorf("the pidfile for '%s' no longer names process %d", from, pid)
+	}
+	src, err := getPIDFilePath(from)
+	if err != nil {
+		return err
+	}
+	dst, err := getPIDFilePath(to)
+	if err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
+}

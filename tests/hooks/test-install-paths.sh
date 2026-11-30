@@ -158,12 +158,15 @@ fi
 INFOSEC="${REPO_ROOT}/docs/infosec.md"
 # Whole lines, so a rule cannot pass by containing the right tail behind the wrong head.
 missing_rules=""
+# The .old rules (agreed 2026-11-30) cover the backup the install and --upgrade rename the binary to.
 for rule in '/Users/*/liferay/lfr-tunnel/lfr-tunnel' '/home/*/liferay/lfr-tunnel/lfr-tunnel' \
-            'C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe'; do
+            'C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe' \
+            '/Users/*/liferay/lfr-tunnel/lfr-tunnel.old' '/home/*/liferay/lfr-tunnel/lfr-tunnel.old' \
+            'C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe.old'; do
   grep -qxF "$rule" "$INFOSEC" || missing_rules="${missing_rules} ${rule}"
 done
 if [ -z "$missing_rules" ]; then
-  pass "docs/infosec.md states the exclusion for the binary on every OS"
+  pass "docs/infosec.md states the exclusions for the binary and its .old backup on every OS"
 else
   fail "docs/infosec.md does not state the exclusion rule(s):${missing_rules}"
 fi
@@ -182,10 +185,11 @@ fi
 # present, even beside a mixed-case one. So scan every rule line, not just the expected ones.
 # Indentation is allowed, so a rule in a fenced block nested under a list item is still scanned.
 # The floor equals today's rule count: losing any rule line trips it. Raise it when adding a rule.
-# Lowered from 6 to 3 when the ~/.ldm/bin link rules were withdrawn (#2579): one rule per platform.
+# Lowered from 6 to 3 when the ~/.ldm/bin link rules were withdrawn (#2579); raised back to 6 when
+# the .old backup rules were agreed (2026-11-30): two rules per platform.
 rule_lines="$(grep -nE '^[[:space:]]*(/Users/|/home/|C:\\Users\\)' "$INFOSEC")"
-if [ "$(printf '%s\n' "$rule_lines" | grep -c .)" -lt 3 ]; then
-  fail "found fewer than 3 exclusion rule lines in docs/infosec.md -- the case check below would scan too little"
+if [ "$(printf '%s\n' "$rule_lines" | grep -c .)" -lt 6 ]; then
+  fail "found fewer than 6 exclusion rule lines in docs/infosec.md -- the case check below would scan too little"
 fi
 mixed_case="$(printf '%s\n' "$rule_lines" | sed -E 's#^([0-9]+:)[[:space:]]*(/Users/|/home/|C:\\Users\\)#\1#' | grep -E '^[0-9]+:.*[A-Z]')"
 if [ -z "$mixed_case" ]; then

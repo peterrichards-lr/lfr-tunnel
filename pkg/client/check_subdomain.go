@@ -28,6 +28,10 @@ type SubdomainCheck struct {
 	Domain      string   `json:"domain,omitempty"`
 	Reason      string   `json:"reason,omitempty"`
 	Suggestions []string `json:"suggestions,omitempty"`
+	// Reservation is what registering this available name means for the asker (#2615):
+	// "yours", "automatic", "required" (reserve it in the portal first) or "quota". Empty from a
+	// gateway older than that, or when it could not tell -- and then nothing is claimed about it.
+	Reservation string `json:"reservation,omitempty"`
 }
 
 // ErrTokenRefused is the gateway's 401: it did not accept the token. The gateway gives the same

@@ -165,10 +165,11 @@ procedure for changing the path is in the ops skill, `.agents/skills/lfr-tunnel-
 
 On Liferay's EDR-managed machines the native installer is the only supported install route
 (`.agents/decisions/0006-liferay-installs-natively-homebrew-and-scoop-are-for-everyone-else.md`),
-so these are the only paths to exclude: **one rule per platform**, the installed binary.
+so these are the only paths to exclude: **two exact-file rules per platform**, the installed
+binary and its short-lived `.old` backup.
 
 **Agreed with InfoSec on 2026-11-24** (LRINFOSEC-7091): the three binary rules below, as Alerts
-exclusions, and nothing else for lfr-tunnel.
+exclusions. The three `.old` rules beside them were agreed on 2026-11-30 (below).
 
 **Applied company-wide on 2026-11-25** (LRINFOSEC-7091). InfoSec rolled the rules out to every
 endpoint, not only the test machines, and removed the earlier test and PoC rules and tags. A client
@@ -176,13 +177,13 @@ installed anywhere else is therefore no longer covered, whatever its version: in
 legacy copy under `%USERPROFILE%\runningpoc\bin\` (the default install folder before v1.48.11)
 was blocked and quarantined (#2547).
 
-**Requested on 2026-11-25, not yet agreed: folder rules.** The install and `--upgrade` rename the
-current binary to `lfr-tunnel.old` while the new one is put in place, then delete it. The exact-file
-rule does not match that name, and SentinelOne quarantined it during the macOS test (#2547). The
-request is to replace the three binary rules with folder rules, subfolders included, the same form
-InfoSec uses for LDM: `/Users/*/liferay/lfr-tunnel/`, `/home/*/liferay/lfr-tunnel/` and
-`C:\Users\*\liferay\lfr-tunnel\`. Until InfoSec agrees, the binary rules below are what applies,
-and a flagged `lfr-tunnel.old` is expected and harmless: the new client is not affected.
+**The `.old` backup rules, agreed on 2026-11-30** (LRINFOSEC-7091). The install and `--upgrade`
+rename the current binary to `lfr-tunnel.old` (`lfr-tunnel.exe.old` on Windows) while the new one is
+put in place, then delete it. The binary's exact-file rule does not match that name, and SentinelOne
+quarantined it during the macOS test (#2547). We asked for folder rules instead; InfoSec chose to add
+the backup as its own exact-file rule beside the binary's, and will revisit folder rules if testing
+shows the file rule does not cover it. InfoSec has confirmed the Windows rule is in place. **To
+confirm in the self-upgrade round (#2547):** that no alert names the `.old` file on any platform.
 
 **The LDM link rules are withdrawn (#2579)**, which InfoSec confirmed. The request previously had a
 second rule per platform for `~/.ldm/bin/lfr-tunnel` (`C:\Users\*\.ldm\bin\lfr-tunnel.exe` on Windows,
@@ -225,12 +226,14 @@ separate install from the Windows one, with its own settings and its own upgrade
 
 ```
 /Users/*/liferay/lfr-tunnel/lfr-tunnel
+/Users/*/liferay/lfr-tunnel/lfr-tunnel.old
 ```
 
 **Linux** (applied, Alerts):
 
 ```
 /home/*/liferay/lfr-tunnel/lfr-tunnel
+/home/*/liferay/lfr-tunnel/lfr-tunnel.old
 ```
 
 Linux previously had rules of another type only, which InfoSec says are not enough. The Alerts
@@ -241,6 +244,7 @@ removed (#2545).
 
 ```
 C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe
+C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe.old
 ```
 
 The only wildcard is in the username position (`/Users/*/`, `/home/*/`, `C:\Users\*\`); everything
@@ -275,8 +279,9 @@ InfoSec (ticket LRINFOSEC-7091) and include the path the alert names and the thr
 `which lfr-tunnel` (`where lfr-tunnel` on Windows) first: a client running from anywhere but the
 folder above is not covered.
 
-During an install or upgrade SentinelOne may flag `lfr-tunnel.old` (`lfr-tunnel.exe.old` on
-Windows), the short-lived backup of the previous version. The new client is not affected.
+`lfr-tunnel.old` (`lfr-tunnel.exe.old` on Windows) is the short-lived backup of the previous version
+made during an install or upgrade. It has had its own rule since 2026-11-30; if an alert still names
+it, report it the same way. The new client is not affected.
 
 **Do not set `LFT_INSTALL_DIR` or the `LFR_TUNNEL_*_INSTALL_DIR` variables.** They move the client
 out of the excluded folder, and `--upgrade` keeps it there. If one is in your shell profile, remove
@@ -379,7 +384,7 @@ This namespacing guarantees that environment variables exported in shell profile
 To authorize the tool with minimal impact on local endpoint alerts, we recommend the following steps:
 
 1. **Verify Binary Authenticity:** Check the downloaded executable against the release's `checksums.txt`, and that file against its minisign signature (section 2).
-2. **Apply Wildcard Path Exclusions as Alerts exclusions:** Add the one rule per platform from section 3, the installed binary. The `.ldm/bin` link rules requested earlier are withdrawn: the link is retired (#2579). Use the Alerts type, not Performance Focus; add Interoperability only where testing shows a functional problem, and never as a path's only rule. No package-manager rule is needed.
+2. **Apply Wildcard Path Exclusions as Alerts exclusions:** Add the two exact-file rules per platform from section 3, the installed binary and its `.old` backup. The `.ldm/bin` link rules requested earlier are withdrawn: the link is retired (#2579). Use the Alerts type, not Performance Focus; add Interoperability only where testing shows a functional problem, and never as a path's only rule. No package-manager rule is needed.
 3. **Do not add signer exclusions.** The signing identities in section 2 are self-signed or project-held keys, not a CA-issued publisher, so trusting them would trust whoever holds the key rather than an organisation.
 4. **Configure Docker Sandbox Fallback:** For strict environments where local execution is banned, utilize the Docker wrapper script (`lfr-tunnel.sh` or `lfr-tunnel.ps1`) to run the tunnel client in an isolated container sandbox using the public image **`peterjrichards/lfr-tunnel`** hosted on Docker Hub.
 

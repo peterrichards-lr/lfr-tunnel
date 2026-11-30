@@ -1,5 +1,16 @@
 [
   {
+    "version": "v1.52.13",
+    "release_date": "2026-11-30",
+    "features": [
+      "Started without -subdomain, lfr-tunnel now uses your reserved subdomain when your machine's name is not one of your reservations, instead of being refused because the machine's name is not reserved.",
+      "lfr-tunnel check-subdomain now says whether you can use a free name straight away or must reserve it in the portal first, and exits with 3 when you cannot use it yet.",
+      "Windows: a background tunnel, and the tray started with -gui, keep running when you close the window you started them from. -stop now disconnects the tunnel cleanly instead of force-closing it, and disconnecting from the tray no longer closes the tray.",
+      "The Windows installer removes a client left in the old runningpoc\\bin folder, takes that folder off your PATH, and puts the new install first.",
+      "lfr-tunnel -upgrade never replaces your client with an older version, and lfr-tunnel doctor now tells you where to replace a refused token."
+    ]
+  },
+  {
     "version": "v1.52.12",
     "release_date": "2026-11-25",
     "features": [
@@ -38,19 +49,6 @@
       "Install and upgrade now write the client straight into its install folder (~/liferay/lfr-tunnel) on every OS, instead of downloading it to a temporary folder first. If a download fails, the version you had is kept.",
       "macOS: start at login now runs lfr-tunnel itself, not a copy named \"Liferay Tunnel\", and removes that copy if an earlier version left one. Uninstalling the service also removes the tray's start-at-login entry.",
       "On an EDR-managed machine, including every Liferay machine, install with the native installer rather than Homebrew or Scoop. The InfoSec guide now has one table of install paths and exclusion rules."
-    ]
-  },
-  {
-    "version": "v1.52.8",
-    "release_date": "2026-11-18",
-    "features": [
-      "Single sign-on: sign in with your organisation's identity provider (Liferay SSO on Liferay's gateway). Your account is matched by email address in any letter case, so an existing account stays yours, and SSO sign-ins now show under Last Seen.",
-      "Single sign-on: when the identity provider does not confirm your email address, the gateway can confirm it itself by emailing you a one-time link. After that, sign-ins go straight through.",
-      "Portal: every portal address now opens on one canonical host, so you are not asked to sign in again because you arrived on a different name.",
-      "CLI: `lfr-tunnel login` checks the token with the gateway before reporting success. It accepts a token pasted with quotes or a \"Bearer \" prefix, and gives up after 15 minutes instead of holding its port. If another login is already waiting, it says which process. The portal opens the create-token dialog for you.",
-      "CLI: a malformed -ports value is now refused instead of silently ignored, and the terminal and health check show the ports actually shared. Auto-discovery shares only the project's portal container, never Liferay Docker Manager's shared containers. If you share an LDM project that has an LCP.json, use LDM v2.26.11 or later.",
-      "Privacy: access tokens are removed from client logs before they are uploaded.",
-      "Admins: Audit Log export follows the active filter and sort, can export only the rows you select, and can anonymise the addresses in it. Actions on a user now always apply to that exact account."
     ]
   }
 ]

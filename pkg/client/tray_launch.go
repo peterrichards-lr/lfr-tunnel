@@ -156,3 +156,8 @@ func isFlagToken(arg, name string) bool {
 	}
 	return body == name || strings.HasPrefix(body, name+"=")
 }
+
+// StopKeepsTrayEnv, set to "1" on a `-stop` command, keeps that command from closing the tray.
+// The tray's Disconnect stops the tunnel with `-stop`; without this, -stop's closing of the tray
+// (#2128) closed the very tray that asked (#2621).
+const StopKeepsTrayEnv = "LFT_STOP_KEEP_TRAY"

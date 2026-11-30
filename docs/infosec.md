@@ -268,6 +268,38 @@ installers ask for. InfoSec could not confirm whether the EDR matches macOS path
 `/opt/homebrew/Cellar/lfr-tunnel/*/bin/lfr-tunnel` and `/opt/*/bin/lfr-tunnel`. Homebrew and Scoop
 are not supported on EDR-managed machines, so those rules can be withdrawn.
 
+### Troubleshooting on a Liferay machine
+
+**If the client alerts or is quarantined** after installing with the native installer, tell
+InfoSec (ticket LRINFOSEC-7091) and include the path the alert names and the threat name. Check
+`which lfr-tunnel` (`where lfr-tunnel` on Windows) first: a client running from anywhere but the
+folder above is not covered.
+
+During an install or upgrade SentinelOne may flag `lfr-tunnel.old` (`lfr-tunnel.exe.old` on
+Windows), the short-lived backup of the previous version. The new client is not affected.
+
+**Do not set `LFT_INSTALL_DIR` or the `LFR_TUNNEL_*_INSTALL_DIR` variables.** They move the client
+out of the excluded folder, and `--upgrade` keeps it there. If one is in your shell profile, remove
+it and reinstall.
+
+#### Moving an older install
+
+Only the folder above is excluded, so SentinelOne blocks or quarantines a client anywhere else,
+whatever its version: an old `runningpoc\bin` folder (the default before v1.48.11), `~/.ldm/bin`,
+Homebrew or Scoop. To move:
+
+1. Stop any running tunnel (`lfr-tunnel -stop`) and quit the tray.
+2. Reinstall with the native installer, open a new terminal, and run `lfr-tunnel doctor`: it checks
+   the install path. Your settings and token in `~/.lfr-tunnel` are kept.
+3. Remove the old copy: delete `~/.ldm/bin/lfr-tunnel` if the installer left it, or uninstall a
+   Homebrew or Scoop copy. On Windows the installer removes an old `runningpoc\bin` client, takes
+   that folder off your `PATH` and puts the new folder first (#2611); if it says it could not
+   remove the file, delete it yourself. If SentinelOne has already quarantined the old copy, leave
+   it.
+4. Re-register start-at-login from the new install: start the tray with `lfr-tunnel -gui` and turn
+   **Launch on Login** off and on again, and run `lfr-tunnel install-service` if you use the
+   background service. Entries made by an older version may still point at the old copy.
+
 ### Homebrew and Scoop (outside Liferay)
 
 The Homebrew tap and Scoop bucket remain a supported delivery route for everyone else, built from
@@ -354,4 +386,4 @@ To authorize the tool with minimal impact on local endpoint alerts, we recommend
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-25* | *Last Reviewed: 2026-11-25*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

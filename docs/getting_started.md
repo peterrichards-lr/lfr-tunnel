@@ -83,12 +83,9 @@ Operators setting up SSO on their own gateway should read the
 
 First, install the `lfr-tunnel` client for your operating system.
 
-> [!IMPORTANT]
-> **On an EDR-managed machine, including every Liferay machine, use the native installer below,
-> not Homebrew or Scoop.** It installs to the one path the EDR exclusions cover; a package
-> manager installs somewhere they do not, and the endpoint agent can quarantine the client. The
-> paths and rules are in [infosec.md §3](infosec.md#3-standard-execution-paths--edr-exclusions),
-> and Liferay staff should follow the [Liferay Employee Quick-Start Guide](liferay-se-guide.md).
+On a Liferay or other EDR-managed machine, use the native installer below, not Homebrew or Scoop
+([why](infosec.md#3-standard-execution-paths--edr-exclusions)). Liferay staff: follow the
+[Liferay Employee Quick-Start Guide](liferay-se-guide.md).
 
 ### Native Installer
 
@@ -680,4 +677,4 @@ Bodies are capped at 10 KB each. Prefer the Inspector at `http://localhost:4040`
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-24* | *Last Reviewed: 2026-11-24*
+*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*

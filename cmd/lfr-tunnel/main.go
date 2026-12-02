@@ -489,7 +489,7 @@ func main() {
 	engine.WhitelistIPs = cfg.WhitelistIPs
 	applyPreserveHost(engine, cfg)
 	startLiferayWatch(context.Background(), engine, cfg)
-	engine.ClientSubdomain = sub
+	applyClientIdentity(engine, sub, cfg)
 	engine.InsecureSkipVerify = cfg.InsecureSkipVerify
 	// Deliberately NOT a default here any more. It used to be the literal "or", which the
 	// Inspector then displayed as the tunnel's access mode and posted back on save -- silently

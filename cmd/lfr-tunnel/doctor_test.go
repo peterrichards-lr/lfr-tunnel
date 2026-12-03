@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,14 @@ func TestRunDoctor_NoLiferayIsUnknown(t *testing.T) {
 	oldPortsStr := *portsStr
 	*portsStr = ""
 	t.Cleanup(func() { *portsStr = oldPortsStr })
+	// Discovery finds nothing, so doctor falls back to the default port 8080 and asks it for
+	// Liferay's header. Without this stub that is the real port 8080 of whatever machine runs the
+	// test, and a developer's own Liferay there turned preserve_host into PASS (#2641).
+	oldProbe := probeLiferay
+	probeLiferay = func(context.Context, http.RoundTripper, string, int) (client.LiferayIdentity, string) {
+		return client.LiferayUnknown, ""
+	}
+	t.Cleanup(func() { probeLiferay = oldProbe })
 
 	cfg := &config.ClientConfig{ServerURL: "http://127.0.0.1:1"}
 	var out bytes.Buffer

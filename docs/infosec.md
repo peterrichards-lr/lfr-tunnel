@@ -157,9 +157,11 @@ path, which is still excluded, so autostart and LDM still find a client there. T
 procedure for changing the path is in the ops skill, `.agents/skills/lfr-tunnel-ops/SKILL.md` §6d.
 
 > [!NOTE]
-> **To confirm in the test round (#2547):** on Windows, removing the old LDM hardlink while the
-> client is running, and what SentinelOne does when a binary is written to a new path. Both are
-> built from the documented Windows behaviour and have not been run on a real machine.
+> **Test round (#2547), 2026-12-04:** on a native Windows machine the old LDM hardlink was absent
+> after `-upgrade`, with no SentinelOne alert; whether it existed beforehand was not recorded.
+> **Not yet run on a real machine:** an upgrade that writes the binary to a *new* path. Every
+> machine in the round was already in the standard folder, so its upgrades replaced the binary in
+> place.
 
 ### EDR exclusion rules (Liferay)
 
@@ -182,15 +184,17 @@ rename the current binary to `lfr-tunnel.old` (`lfr-tunnel.exe.old` on Windows) 
 put in place, then delete it. The binary's exact-file rule does not match that name, and SentinelOne
 quarantined it during the macOS test (#2547). We asked for folder rules instead; InfoSec chose to add
 the backup as its own exact-file rule beside the binary's, and will revisit folder rules if testing
-shows the file rule does not cover it. InfoSec has confirmed the Windows rule is in place. **To
-confirm in the self-upgrade round (#2547):** that no alert names the `.old` file on any platform.
+shows the file rule does not cover it. InfoSec has confirmed the Windows rule is in place. **Confirmed
+in the self-upgrade round (#2547):** no alert named the `.old` file on macOS (2026-12-01), on two
+Windows machines or on Linux (2026-12-04), including while the backup existed.
 
 **The LDM link rules are withdrawn (#2579)**, which InfoSec confirmed. The request previously had a
 second rule per platform for `~/.ldm/bin/lfr-tunnel` (`C:\Users\*\.ldm\bin\lfr-tunnel.exe` on Windows,
 #2544). InfoSec had found that the behavioural and machine-learning engines were not satisfied by the
 binary's rule alone while that link existed and could be executed. The link is now retired and
 removed, so nothing runs from that path. **Confirmed in the test round (#2547):** an LDM share
-raised no alert with only the binary's rule in place, on macOS, on Linux and inside WSL.
+raised no alert with only the binary's rule in place, on macOS, on Linux, inside WSL and on native
+Windows (2026-12-04).
 
 **Why one path rule is enough for lfr-tunnel.** InfoSec explained that a path rule covers file-based
 (Static AI) detections, while a behavioural detection is tied to the path the *process* runs from.
@@ -391,4 +395,4 @@ To authorize the tool with minimal impact on local endpoint alerts, we recommend
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*

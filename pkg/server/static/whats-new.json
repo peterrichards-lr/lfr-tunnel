@@ -1,5 +1,12 @@
 [
   {
+    "version": "v1.52.15",
+    "release_date": "2026-12-04",
+    "features": [
+      "Windows: the tray started with -gui no longer flashes a console window every second while a tunnel is running."
+    ]
+  },
+  {
     "version": "v1.52.14",
     "release_date": "2026-12-03",
     "features": [
@@ -37,17 +44,6 @@
       "New lfr-tunnel check-subdomain tells you whether a name is free on each of the gateway's domains before you use it.",
       "lfr-tunnel -background now waits for the gateway's answer: it prints your public URL once registered, or exits with the gateway's reason (an invalid token, a client below the minimum version, a taken subdomain) instead of failing silently. LDM and scripts see the error.",
       "Upgrades follow the gateway's install folder, re-register autostart, and remove the old ~/.ldm/bin link, which LDM no longer needs. Security: an updated WebSocket library (GO-2026-6278)."
-    ]
-  },
-  {
-    "version": "v1.52.10",
-    "release_date": "2026-11-20",
-    "features": [
-      "The new portal is now the portal, at /portal. Old addresses, bookmarks and links in earlier emails still work: they open the matching page in the new portal. The classic portal stays available to administrators only, as a fallback.",
-      "Client version floor: the CLI warns as soon as your version is below the gateway's minimum, offers to upgrade on the spot, and tells long-running tunnels and the Inspector when the deadline approaches. The portal shows a banner, and you get one email when the warning window opens.",
-      "Portal: tunnel details can add and remove headers, override the rate limit, copy the URL and refresh. Header and rate-limit changes now reach tunnels served by a regional gateway too.",
-      "Portal: the dashboard has direct links to tokens, reservations and tunnels; admins get the reservations CSV, preferred domain and tour status in the user details, and the help panel links the Docker image and the documentation.",
-      "Single sign-on: your name comes from the identity provider at every sign-in. If the provider does not perform MFA, the gateway asks for your authenticator code; if it does, Account Settings says so instead of offering to set one up."
     ]
   }
 ]

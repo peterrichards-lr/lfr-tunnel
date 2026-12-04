@@ -5,12 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -177,23 +173,13 @@ func QueryStatusJSON(statePath string, isRunningFunc func(int) bool) ([]byte, er
 }
 
 // IsPIDRunning checks if a process with the given PID is currently active.
-// It uses a syscall signal on Unix and tasklist execution on Windows.
+//
+// It must not start a process. The tray polls it every second, and since #2610 the tray has no
+// console on Windows, so the `tasklist` this used to run there opened a new console window on
+// every poll (#2644). pidRunning asks the OS directly instead.
 func IsPIDRunning(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid))
-		out, err := cmd.Output()
-		if err == nil && strings.Contains(string(out), strconv.Itoa(pid)) {
-			return true
-		}
-		return false
-	}
-	err = proc.Signal(syscall.Signal(0))
-	return err == nil
+	return pidRunning(pid)
 }

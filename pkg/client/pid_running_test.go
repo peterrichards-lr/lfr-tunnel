@@ -21,7 +21,11 @@ func TestIsPIDRunningStartsNoProcess(t *testing.T) {
 			t.Fatalf("parsing %s: %v", file, err)
 		}
 		for _, imp := range f.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == "os/exec" {
+			p, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatalf("%s: unquoting import %s: %v", file, imp.Path.Value, err)
+			}
+			if p == "os/exec" {
 				t.Errorf("%s imports os/exec: IsPIDRunning must not start a process, or the "+
 					"Windows tray flashes a console window every second (#2644)", file)
 			}

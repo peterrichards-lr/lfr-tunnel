@@ -1,5 +1,13 @@
 [
   {
+    "version": "v1.52.16",
+    "release_date": "2026-12-07",
+    "features": [
+      "A tunnel with several ports served by a regional gateway now works on every port's address, not only the first. (This was fixed on the gateways and is already live.)",
+      "Starting a tunnel that is already running on this computer now stops with a message saying how to stop the running one, instead of quietly taking it over."
+    ]
+  },
+  {
     "version": "v1.52.15",
     "release_date": "2026-12-04",
     "features": [
@@ -33,17 +41,6 @@
       "Docker: set LFT_CLIENT_BOOTSTRAP to a gateway and the container picks the best region and fails over like the desktop client, instead of staying pinned to that one gateway.",
       "Custom-domain tunnels report as running: -status-json -subdomain finds them, so LDM no longer stops a custom-domain share about ten seconds after it starts.",
       "lfr-tunnel -status names the log file the tunnel is actually writing, the same one -background prints."
-    ]
-  },
-  {
-    "version": "v1.52.11",
-    "release_date": "2026-11-24",
-    "features": [
-      "Liferay links and sign-in use the public address automatically: the client recognises a Liferay portal by the Liferay-Portal header it sends, so a Tomcat bundle or any port you name with -ports gets preserve_host without configuration. A portal that is still starting is picked up when it comes up.",
-      "New lfr-tunnel doctor checks your token, install path and whether Liferay will accept the public hostname, and explains Liferay's \"Invalid host name\" error when it happens.",
-      "New lfr-tunnel check-subdomain tells you whether a name is free on each of the gateway's domains before you use it.",
-      "lfr-tunnel -background now waits for the gateway's answer: it prints your public URL once registered, or exits with the gateway's reason (an invalid token, a client below the minimum version, a taken subdomain) instead of failing silently. LDM and scripts see the error.",
-      "Upgrades follow the gateway's install folder, re-register autostart, and remove the old ~/.ldm/bin link, which LDM no longer needs. Security: an updated WebSocket library (GO-2026-6278)."
     ]
   }
 ]

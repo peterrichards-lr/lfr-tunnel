@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -6476,10 +6477,14 @@ func (s *Server) injectBaseTag(htmlBytes []byte, r *http.Request) []byte {
 }
 
 type EdgeLease struct {
-	NodeID        string    `json:"node_id"`
-	Subdomain     string    `json:"subdomain_prefix"`
-	UserID        string    `json:"user_id"`
-	FullHost      string    `json:"full_host"`
+	NodeID    string `json:"node_id"`
+	Subdomain string `json:"subdomain_prefix"`
+	UserID    string `json:"user_id"`
+	FullHost  string `json:"full_host"`
+	// ExtraHosts are the tunnel's other hosts on the edge: one per further port (sub-8081) and
+	// per further domain. FullHost alone left those with no DNS record and no route, so they
+	// reached central through the wildcard and answered 404 (#2648). See Hosts.
+	ExtraHosts    []string  `json:"extra_hosts,omitempty"`
 	LocalPort     int       `json:"local_port"`
 	ClientIP      string    `json:"client_ip"`
 	ClientVersion string    `json:"client_version,omitempty"`
@@ -6502,6 +6507,23 @@ type EdgeLease struct {
 	// question the panel exists to answer ("is anything being injected?") without republishing
 	// the class of secret #2137 removed from this same feed.
 	AddedHeaderNames []string `json:"added_header_names,omitempty"`
+}
+
+// Hosts is every public host the edge serves for this tunnel, FullHost first.
+func (el EdgeLease) Hosts() []string {
+	return append([]string{el.FullHost}, el.ExtraHosts...)
+}
+
+// edgeExtraHosts lists the hosts the edge creates for a registration besides fullHost, by the
+// same naming as the edge's own Registry.Register (#2648).
+func edgeExtraHosts(fullHost, subdomain string, ports []PortMapping, domains []string) []string {
+	var extra []string
+	for _, h := range leaseHostnames(subdomain, ports, domains) {
+		if !strings.EqualFold(h, fullHost) {
+			extra = append(extra, h)
+		}
+	}
+	return extra
 }
 
 // resolveRemoteRouteForHost finds the target gateway URL and node ID for a host whose lease
@@ -6534,7 +6556,7 @@ func (s *Server) resolveRemoteRouteForHost(host string) (string, string, bool) {
 
 	for _, userLeases := range s.edgeLeases {
 		for _, el := range userLeases {
-			if strings.EqualFold(el.FullHost, host) {
+			if slices.ContainsFunc(el.Hosts(), func(h string) bool { return strings.EqualFold(h, host) }) {
 				nodeID := el.NodeID
 				targetURL := s.findEdgeNodeURL(nodeID)
 				if targetURL != "" {
@@ -7130,12 +7152,14 @@ func (s *Server) handleEdgeRegister(w http.ResponseWriter, r *http.Request) {
 	if len(edgeReq.Ports) > 0 {
 		localPort = edgeReq.Ports[0].LocalPort
 	}
+	extraHosts := edgeExtraHosts(fullHost, finalSubdomain, edgeReq.Ports, edgeReq.Domains)
 
 	s.edgeLeases[user.ID] = append(s.edgeLeases[user.ID], EdgeLease{
 		NodeID:        edgeNodeID,
 		Subdomain:     finalSubdomain,
 		UserID:        user.ID,
 		FullHost:      fullHost,
+		ExtraHosts:    extraHosts,
 		LocalPort:     localPort,
 		ClientIP:      edgeReq.ClientIP,
 		ClientVersion: edgeReq.ClientVersion,
@@ -7154,13 +7178,16 @@ func (s *Server) handleEdgeRegister(w http.ResponseWriter, r *http.Request) {
 	// The one place that knows both the name and the node holding it, which is exactly what
 	// the record has to say. Without it an apex-issued host resolves to the control plane via
 	// the wildcard, and the control plane holds no lease for it (#1247).
-	s.publishTunnelDNS(fullHost, s.dnsTargetForEdge(edgeNodeID))
-
+	// Every host, not only the first port's: a later port's host left to the wildcard reached
+	// central, which has no route for it (#2648).
 	edgeTargetURL := s.findEdgeNodeURL(edgeNodeID)
 	if edgeTargetURL == "" {
 		edgeTargetURL = "http://" + s.dnsTargetForEdge(edgeNodeID)
 	}
-	s.BroadcastRouteUpdate("add", fullHost, edgeTargetURL, edgeNodeID)
+	for _, host := range append([]string{fullHost}, extraHosts...) {
+		s.publishTunnelDNS(host, s.dnsTargetForEdge(edgeNodeID))
+		s.BroadcastRouteUpdate("add", host, edgeTargetURL, edgeNodeID)
+	}
 
 	actorEmail := user.Email
 	if userRec != nil && userRec.Email != "" {
@@ -7295,7 +7322,9 @@ func (s *Server) handleEdgeDeregister(w http.ResponseWriter, r *http.Request) {
 		kept, dropped := partitionEdgeLeasesForDeregister(leases, edgeReq.Subdomain, node.ID)
 		newLeases = kept
 		for _, l := range dropped {
-			released = append(released, struct{ host, nodeID string }{l.FullHost, l.NodeID})
+			for _, host := range l.Hosts() {
+				released = append(released, struct{ host, nodeID string }{host, l.NodeID})
+			}
 		}
 		if len(newLeases) == 0 {
 			delete(s.edgeLeases, edgeReq.UserID)

@@ -395,6 +395,55 @@ func getFreePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
+// portSubdomain returns the subdomain the port at position idx is served on. The first port
+// takes the prefix itself, and every later one the prefix plus its local port (sub-8081),
+// unless the client named a suffix.
+//
+// It is the one definition of those names. Central rebuilds them for a tunnel an edge holds
+// (leaseHostnames), and while it only knew the first one, every later port's host resolved to
+// central through the wildcard and found no route there (#2648).
+func portSubdomain(subdomainPrefix string, idx int, pm PortMapping) string {
+	suffix := pm.NameSuffix
+	if suffix == "" && idx > 0 {
+		// No leading dash: the separator is added when this is joined to the
+		// subdomain below. Carrying one here produced hosts like sub--8080 (#1154).
+		suffix = strconv.Itoa(pm.LocalPort)
+	}
+	// Deliberately not normalising a leading dash away here. A client from before
+	// this fix sends "-8080" and prints sub--8080 for itself; rewriting it server-side
+	// would serve sub-8080 while the client advertised sub--8080. Leaving the value
+	// alone keeps every client consistent with the host it tells the user about,
+	// whatever version it is.
+	if suffix == "" {
+		return subdomainPrefix
+	}
+	if subdomainPrefix == "" {
+		return strings.TrimPrefix(suffix, "-")
+	}
+	return fmt.Sprintf("%s-%s", subdomainPrefix, suffix)
+}
+
+// joinHost puts a subdomain in front of a domain; an empty subdomain is the domain itself.
+func joinHost(subdomain, domain string) string {
+	if subdomain == "" {
+		return domain
+	}
+	return fmt.Sprintf("%s.%s", subdomain, domain)
+}
+
+// leaseHostnames lists every host Register creates for these ports and domains, in the order
+// it creates them.
+func leaseHostnames(subdomainPrefix string, ports []PortMapping, domains []string) []string {
+	var hosts []string
+	for idx, pm := range ports {
+		subdomain := portSubdomain(subdomainPrefix, idx, pm)
+		for _, domain := range domains {
+			hosts = append(hosts, joinHost(subdomain, domain))
+		}
+	}
+	return hosts
+}
+
 // Register allocates ports and subdomains for a client.
 func (r *Registry) Register(userID string, subdomainPrefix string, ports []PortMapping, domains []string, rateLimit int, clientIP string, basicAuth string, addedHeaders map[string]string) (string, []string, error) {
 	r.Lock()
@@ -415,36 +464,10 @@ func (r *Registry) Register(userID string, subdomainPrefix string, ports []PortM
 
 	// 1. Check if any of the requested subdomains are already taken
 	for idx, pm := range ports {
-		suffix := pm.NameSuffix
-		if suffix == "" && idx > 0 {
-			// No leading dash: the separator is added when this is joined to the
-			// subdomain below. Carrying one here produced hosts like sub--8080 (#1154).
-			suffix = strconv.Itoa(pm.LocalPort)
-		}
-		// Deliberately not normalising a leading dash away here. A client from before
-		// this fix sends "-8080" and prints sub--8080 for itself; rewriting it server-side
-		// would serve sub-8080 while the client advertised sub--8080. Leaving the value
-		// alone keeps every client consistent with the host it tells the user about,
-		// whatever version it is.
-
-		var subdomain string
-		if suffix == "" {
-			subdomain = subdomainPrefix
-		} else {
-			if subdomainPrefix == "" {
-				subdomain = strings.TrimPrefix(suffix, "-")
-			} else {
-				subdomain = fmt.Sprintf("%s-%s", subdomainPrefix, suffix)
-			}
-		}
+		subdomain := portSubdomain(subdomainPrefix, idx, pm)
 
 		for _, domain := range domains {
-			var fullHost string
-			if subdomain == "" {
-				fullHost = domain
-			} else {
-				fullHost = fmt.Sprintf("%s.%s", subdomain, domain)
-			}
+			fullHost := joinHost(subdomain, domain)
 			if existing, exists := r.leases[fullHost]; exists {
 				if existing.UserID == userID {
 					delete(r.leases, fullHost)
@@ -467,28 +490,7 @@ func (r *Registry) Register(userID string, subdomainPrefix string, ports []PortM
 
 	// 3. Allocate ports and create leases
 	for idx, pm := range ports {
-		suffix := pm.NameSuffix
-		if suffix == "" && idx > 0 {
-			// No leading dash: the separator is added when this is joined to the
-			// subdomain below. Carrying one here produced hosts like sub--8080 (#1154).
-			suffix = strconv.Itoa(pm.LocalPort)
-		}
-		// Deliberately not normalising a leading dash away here. A client from before
-		// this fix sends "-8080" and prints sub--8080 for itself; rewriting it server-side
-		// would serve sub-8080 while the client advertised sub--8080. Leaving the value
-		// alone keeps every client consistent with the host it tells the user about,
-		// whatever version it is.
-
-		var subdomain string
-		if suffix == "" {
-			subdomain = subdomainPrefix
-		} else {
-			if subdomainPrefix == "" {
-				subdomain = strings.TrimPrefix(suffix, "-")
-			} else {
-				subdomain = fmt.Sprintf("%s-%s", subdomainPrefix, suffix)
-			}
-		}
+		subdomain := portSubdomain(subdomainPrefix, idx, pm)
 
 		// Find a free local port
 		localPort, err := getFreePort()
@@ -497,12 +499,7 @@ func (r *Registry) Register(userID string, subdomainPrefix string, ports []PortM
 		}
 
 		for _, domain := range domains {
-			var fullHost string
-			if subdomain == "" {
-				fullHost = domain
-			} else {
-				fullHost = fmt.Sprintf("%s.%s", subdomain, domain)
-			}
+			fullHost := joinHost(subdomain, domain)
 			lease := &TunnelLease{
 				UserID:          userID,
 				SubdomainPrefix: subdomainPrefix,

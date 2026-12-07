@@ -359,6 +359,17 @@ func main() {
 		return
 	}
 
+	// One process per tunnel name on a machine (#2650). A second copy would take over the first
+	// one's lease and, on Windows, run without logs. Checked after the tray has branched off (it
+	// runs no tunnel of its own) and before anything is opened or registered, so the refusal costs
+	// the running tunnel nothing.
+	if running := client.RunningTunnel(sub); running != nil {
+		log.Fatalf("[Client] lfr-tunnel is already running the tunnel '%s' on this machine (PID %d, Inspector %s). "+
+			"Starting a second copy would take its registration over. Stop the running one first: press Ctrl+C in its window, "+
+			"or, if it runs in the background, run: lfr-tunnel -stop -subdomain %s\n",
+			sub, running.PID, running.InspectorURL, sub)
+	}
+
 	// 3. Synchronous Server Compatibility and Maintenance Check
 	var latestVersion string
 	info, err := client.CheckServerCompatibility(cfg.ServerURL)

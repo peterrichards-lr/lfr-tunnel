@@ -183,3 +183,49 @@ func IsPIDRunning(pid int) bool {
 	}
 	return pidRunning(pid)
 }
+
+// RunningTunnel returns the state of another lfr-tunnel process on this machine that is live and
+// serving subdomain, or nil when there is none.
+//
+// A second copy for the same name re-registers it, which hands it the first copy's lease, and
+// on Windows it cannot rotate the logs the first copy holds open, so it runs without them
+// (#2650). -background refused this through its PID file, but a foreground run writes none.
+//
+// Live means the state file's process is running AND its Inspector answers. The PID alone is
+// not enough: a state file left by a crashed run can name a PID the OS has since given to an
+// unrelated program, and that must not stop anyone starting a tunnel.
+func RunningTunnel(subdomain string) *ClientState {
+	if subdomain == "" {
+		return nil
+	}
+	path, err := GetStateFilePath(subdomain)
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var cs ClientState
+	if json.Unmarshal(data, &cs) != nil || cs.PID <= 0 || cs.PID == os.Getpid() {
+		return nil
+	}
+	if !IsPIDRunning(cs.PID) || !inspectorAnswers(cs.InspectorURL) {
+		return nil
+	}
+	return &cs
+}
+
+// inspectorAnswers reports whether an Inspector is serving at inspectorURL.
+func inspectorAnswers(inspectorURL string) bool {
+	if inspectorURL == "" {
+		return false
+	}
+	c := &http.Client{Timeout: 500 * time.Millisecond}
+	resp, err := c.Get(inspectorURL + "/api/info")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	return resp.StatusCode == http.StatusOK
+}

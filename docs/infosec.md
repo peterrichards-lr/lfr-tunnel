@@ -261,16 +261,20 @@ No rule starts with a wildcard: the EDR console rejects exclusion paths that do,
 leading `*\` would also span the drive and `Users`.
 
 **Every rule is lowercase after its root** (`liferay`, not `Liferay`), because that is the case the
-installers ask for. InfoSec could not confirm whether the EDR matches macOS paths case-sensitively
-(LRINFOSEC-7091), so a rule spelled `Liferay` might match nothing there.
+installers ask for. **The EDR matches macOS paths case-sensitively**: InfoSec confirmed it on
+2026-12-08, when a client stored as `/Users/<user>/Liferay/lfr-tunnel/lfr-tunnel` was quarantined on
+every install although the rule above was applied (#2653).
 `tests/hooks/test-install-paths.sh` fails on an uppercase letter after the root.
 
 > [!WARNING]
-> **A pre-existing `~/Liferay` folder defeats this.** macOS and Windows file systems are
+> **A pre-existing `~/Liferay` folder used to defeat this.** macOS file systems are
 > case-insensitive by default, so if `~/Liferay` (any casing other than `liferay`) already exists,
-> the installer reuses it and the client is stored as `~/Liferay/lfr-tunnel/lfr-tunnel`. If the
-> EDR matches case-sensitively, the lowercase rule then misses it. On an EDR-managed machine, rename
-> such a folder to `liferay` before installing, or check where `which lfr-tunnel` resolves.
+> `mkdir ~/liferay` reuses it and the client is stored, and matched, as
+> `~/Liferay/lfr-tunnel/lfr-tunnel`, which the lowercase rule misses. Since #2653 `install.sh`
+> renames such a folder (and a mis-cased `lfr-tunnel` inside it) to the case the rule names, and
+> says so; a case-only rename is safe there, because everything that refers to `~/Liferay` still
+> finds it. `lfr-tunnel doctor` fails the install-path check on a case mismatch. An older client
+> or a manual install can still be affected: fix it with `mv ~/Liferay ~/liferay` and reinstall.
 
 **Package-manager rules are not requested.** An earlier version of this section listed
 `/opt/homebrew/Cellar/lfr-tunnel/*/bin/lfr-tunnel` and `/opt/*/bin/lfr-tunnel`. Homebrew and Scoop
@@ -395,4 +399,4 @@ To authorize the tool with minimal impact on local endpoint alerts, we recommend
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-04* | *Last Reviewed: 2026-12-04*
+*Last Updated: 2026-12-08* | *Last Reviewed: 2026-12-08*

@@ -5,40 +5,63 @@
 # APFS is case-insensitive by default, so with ~/Liferay already present the installer reused it
 # and the client was stored, and quarantined, as ~/Liferay/lfr-tunnel/lfr-tunnel.
 #
-# Runs on the host, deliberately: case-insensitivity is a property of the file system, and the
-# macOS developer machine is where the reported failure lives (a Linux container's overlay is
-# case-sensitive and cannot show it). Only fix_dir_case is extracted and run, and it does nothing
-# but `ls` and `mv` on directories in a scratch folder. The installer itself is never run here;
-# that happens in Docker (test-install-in-place.sh), per .agents/skills/edr-constraints/SKILL.md.
+# What the fix does depends on the file system, not the OS, so the same cases run on three:
+#   host        the machine's own disk: case-insensitive on a Mac, case-sensitive on Linux CI
+#   fat         a FAT image loop-mounted in a privileged container: case-insensitive everywhere,
+#               so CI exercises the rename too. FAT on Linux also refuses a rename that changes
+#               only the case (EINVAL), which is why fix_dir_case renames through a temporary name.
+#   container   the container's own disk: case-sensitive everywhere, so a Mac exercises the
+#               ~/Liferay-beside-~/liferay case too
+# Every call runs under `set -e`, as install.sh does: a failed rename must warn, not abort.
 #
-# On a case-sensitive file system (Linux CI) the cases that need case-insensitivity are skipped by
-# name, and the case only a case-sensitive one can have, ~/Liferay beside ~/liferay, runs instead.
+# Only fix_dir_case is extracted and run; it does nothing but list and rename directories in a
+# scratch folder. The installer itself never runs on the host; that happens in Docker
+# (test-install-in-place.sh), per .agents/skills/edr-constraints/SKILL.md.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 INSTALLER="${REPO_ROOT}/pkg/server/static/install.sh"
+IMAGE="${INSTALL_TEST_IMAGE:-bash:5}"
 
 PASS=0
 FAIL=0
 pass() { printf '  \033[32mPASS\033[0m  %s\n' "$1"; PASS=$((PASS + 1)); }
 fail() { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAIL=$((FAIL + 1)); }
 skip() { printf '  \033[33mSKIP\033[0m  %s\n' "$1"; }
+# Turns a leg's OK/BAD/SKIP/FS lines into results. Fed by a here-string, not a pipe, so the
+# counters it updates survive.
+report() {
+    local leg=$1 seen=0
+    while IFS= read -r line; do
+        case "$line" in
+            OK*) pass "$leg: ${line#OK }"; seen=1 ;;
+            BAD*) fail "$leg: ${line#BAD }"; seen=1 ;;
+            SKIP*) skip "$leg: ${line#SKIP }" ;;
+            FS*) echo "  ($leg: ${line#FS })" ;;
+        esac
+    done <<< "$2"
+    [ "$seen" = 1 ] || fail "$leg: no case ran: $2"
+}
 
 echo "Testing that install.sh fixes the case of an existing install folder..."
 
-FUNC="$(sed -n '/^# BEGIN fix_dir_case$/,/^# END fix_dir_case$/p' "$INSTALLER")"
-if [ -z "$FUNC" ]; then
+WORK="$(mktemp -d "${REPO_ROOT}/.install-case-test.XXXXXX")"
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+
+sed -n '/^# BEGIN fix_dir_case$/,/^# END fix_dir_case$/p' "$INSTALLER" > "$WORK/func.sh"
+if [ ! -s "$WORK/func.sh" ]; then
     fail "fix_dir_case is not in install.sh between its BEGIN/END markers"
     echo ""; echo "passed: $PASS  failed: $FAIL"; exit 1
 fi
-eval "$FUNC"
 
 # The installer must apply it to both load-bearing folders, before it creates them.
 # shellcheck disable=SC2016  # the literal call text is what is searched for
 call_parent='fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")"'
+# shellcheck disable=SC2016
 call_dir='fix_dir_case "$(dirname "$INSTALL_DIR")" "$(basename "$INSTALL_DIR")"'
 line_of() { grep -nF -- "$1" "$INSTALLER" | head -n 1 | cut -d: -f1; }
+# shellcheck disable=SC2016
 mkdir_line="$(grep -n '^  if mkdir -p "\$INSTALL_DIR"' "$INSTALLER" | head -n 1 | cut -d: -f1)"
 for call in "$call_parent" "$call_dir"; do
     l="$(line_of "$call")"
@@ -49,86 +72,146 @@ for call in "$call_parent" "$call_dir"; do
     fi
 done
 
-WORK="$(mktemp -d "${REPO_ROOT}/.install-case-test.XXXXXX")"
-trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+# The cases, as a POSIX sh script, so it runs unchanged on the host and in the container.
+# Usage: cases.sh <scratch dir>. To provoke a failed rename it runs $MAKE_RO / $MAKE_RW, which
+# each environment defines (chmod on the host; a read-only remount for root in the container).
+cat > "$WORK/cases.sh" <<'CASES'
+#!/bin/sh
+. "$(dirname "$0")/func.sh"
+D=$1
+mkdir "$D/probe"; if [ -d "$D/PROBE" ]; then INSENSITIVE=1; else INSENSITIVE=0; fi; rmdir "$D/probe"
+echo "FS case-$([ $INSENSITIVE = 1 ] && echo insensitive || echo sensitive)"
+entries() { (cd "$1" && for e in * .[!.]*; do [ -e "$e" ] && printf '%s ' "$e"; done) | sed 's/ $//'; }
+fresh() { rm -rf "${D:?}/home"; mkdir -p "$D/home"; }
+# Runs fix_dir_case as install.sh does, under set -e, in a subshell; sets OUT and RC. RC is 99
+# when set -e cut the function short, since the marker after it then never prints.
+call() {
+  OUT=$( (set -e; fix_dir_case "$@"; echo "__done__") 2>&1 )
+  case "$OUT" in
+    *__done__) RC=0; OUT=${OUT%__done__}; OUT=$(printf '%s' "$OUT") ;;
+    *) RC=99 ;;
+  esac
+}
 
-mkdir "$WORK/probe"
-if [ -d "$WORK/PROBE" ]; then INSENSITIVE=1; else INSENSITIVE=0; fi
-rmdir "$WORK/probe"
-echo "  (scratch file system is case-$([ $INSENSITIVE = 1 ] && echo insensitive || echo sensitive))"
-
-entries() { ls -1A "$1" | tr '\n' ' ' | sed 's/ $//'; }
-fresh() { rm -rf "${WORK:?}/home"; mkdir -p "$WORK/home"; }
-
-# 1. The reported case: ~/Liferay holds other things too; it becomes ~/liferay with them intact.
-fresh
-mkdir -p "$WORK/home/Liferay/bundles"
-out="$(fix_dir_case "$WORK/home" liferay 2>&1)"
+# 1. The reported case: home/Liferay holds other things too; it becomes home/liferay with them intact.
+fresh; mkdir -p "$D/home/Liferay/bundles"
+call "$D/home" liferay
 if [ $INSENSITIVE = 1 ]; then
-    if [ "$(entries "$WORK/home")" = "liferay" ] && [ -d "$WORK/home/liferay/bundles" ]; then
-        pass "home/Liferay is renamed to home/liferay, keeping its contents"
-    else
-        fail "home/Liferay was not renamed: home holds '$(entries "$WORK/home")'"
-    fi
-    case "$out" in *"Renamed"*"Liferay"*"liferay"*) pass "the rename is announced" ;;
-        *) fail "the rename is not announced: '$out'" ;; esac
+  if [ "$(entries "$D/home")" = "liferay" ] && [ -d "$D/home/liferay/bundles" ] && [ $RC = 0 ]; then
+    echo "OK home/Liferay is renamed to home/liferay, keeping its contents"
+  else
+    echo "BAD home/Liferay was not renamed: home holds '$(entries "$D/home")', rc $RC, '$OUT'"
+  fi
+  case "$OUT" in *Renamed*Liferay*liferay*) echo "OK the rename is announced" ;;
+    *) echo "BAD the rename is not announced: '$OUT'" ;; esac
 else
-    if [ "$(entries "$WORK/home")" = "Liferay" ] && [ -z "$out" ]; then
-        pass "case-sensitive: home/Liferay is a different folder and is left alone"
-    else
-        fail "case-sensitive: home/Liferay was touched ('$(entries "$WORK/home")', '$out')"
-    fi
+  if [ "$(entries "$D/home")" = "Liferay" ] && [ -z "$OUT" ] && [ $RC = 0 ]; then
+    echo "OK home/Liferay is a different folder here, and is left alone"
+  else
+    echo "BAD home/Liferay was touched: '$(entries "$D/home")', rc $RC, '$OUT'"
+  fi
 fi
 
 # 2. The inner folder is load-bearing too.
-fresh
-mkdir -p "$WORK/home/liferay/LFR-Tunnel"
-fix_dir_case "$WORK/home/liferay" lfr-tunnel >/dev/null 2>&1
+fresh; mkdir -p "$D/home/liferay/LFR-Tunnel"
+call "$D/home/liferay" lfr-tunnel
 if [ $INSENSITIVE = 1 ]; then
-    [ "$(entries "$WORK/home/liferay")" = "lfr-tunnel" ] \
-        && pass "home/liferay/LFR-Tunnel is renamed to lfr-tunnel" \
-        || fail "home/liferay/LFR-Tunnel was not renamed: '$(entries "$WORK/home/liferay")'"
+  if [ "$(entries "$D/home/liferay")" = "lfr-tunnel" ] && [ $RC = 0 ]; then
+    echo "OK home/liferay/LFR-Tunnel is renamed to lfr-tunnel"
+  else
+    echo "BAD home/liferay/LFR-Tunnel was not renamed: '$(entries "$D/home/liferay")', rc $RC, '$OUT'"
+  fi
 else
-    skip "inner-folder rename needs a case-insensitive file system"
+  echo "SKIP the inner-folder rename needs a case-insensitive file system"
 fi
 
 # 3. Already right, or absent: nothing happens and nothing is said.
-fresh
-mkdir -p "$WORK/home/liferay"
-out="$(fix_dir_case "$WORK/home" liferay 2>&1)"
-[ "$(entries "$WORK/home")" = "liferay" ] && [ -z "$out" ] \
-    && pass "an exact home/liferay is left alone, silently" \
-    || fail "an exact home/liferay was touched: '$(entries "$WORK/home")', '$out'"
-fresh
-out="$(fix_dir_case "$WORK/home" liferay 2>&1)"
-[ -z "$(entries "$WORK/home")" ] && [ -z "$out" ] \
-    && pass "no folder at all: nothing is created or said" \
-    || fail "with no folder: '$(entries "$WORK/home")', '$out'"
-
-# 4. Case-sensitive only: ~/Liferay beside ~/liferay are two folders, and neither is renamed.
-if [ $INSENSITIVE = 0 ]; then
-    fresh
-    mkdir -p "$WORK/home/Liferay" "$WORK/home/liferay"
-    out="$(fix_dir_case "$WORK/home" liferay 2>&1)"
-    [ "$(entries "$WORK/home")" = "Liferay liferay" ] && [ -z "$out" ] \
-        && pass "case-sensitive: home/Liferay beside home/liferay is left alone" \
-        || fail "case-sensitive: '$(entries "$WORK/home")', '$out'"
+fresh; mkdir -p "$D/home/liferay"
+call "$D/home" liferay
+if [ "$(entries "$D/home")" = "liferay" ] && [ -z "$OUT" ] && [ $RC = 0 ]; then
+  echo "OK an exact home/liferay is left alone, silently"
 else
-    skip "home/Liferay beside home/liferay can only exist on a case-sensitive file system"
+  echo "BAD an exact home/liferay was touched: '$(entries "$D/home")', rc $RC, '$OUT'"
+fi
+fresh
+call "$D/home" liferay
+if [ -z "$(entries "$D/home")" ] && [ -z "$OUT" ] && [ $RC = 0 ]; then
+  echo "OK with no folder at all, nothing is created or said"
+else
+  echo "BAD with no folder: '$(entries "$D/home")', rc $RC, '$OUT'"
 fi
 
-# 5. A rename that fails warns with the command to run, and does not stop the install.
-if [ $INSENSITIVE = 1 ] && [ "$(id -u)" != 0 ]; then
-    fresh
-    mkdir -p "$WORK/home/Liferay"
-    chmod a-w "$WORK/home"
-    err="$(fix_dir_case "$WORK/home" liferay 2>&1 >/dev/null)"; rc=$?
-    chmod u+w "$WORK/home"
-    [ $rc -eq 0 ] && pass "a failed rename does not fail the install" || fail "a failed rename returned $rc"
-    case "$err" in *WARNING*"mv "*Liferay*liferay*) pass "a failed rename names the mv to run" ;;
-        *) fail "a failed rename does not say what to run: '$err'" ;; esac
+# 4. Only a case-sensitive file system can hold both; neither is renamed.
+if [ $INSENSITIVE = 0 ]; then
+  fresh; mkdir -p "$D/home/Liferay" "$D/home/liferay"
+  call "$D/home" liferay
+  if [ "$(entries "$D/home")" = "Liferay liferay" ] && [ -z "$OUT" ] && [ $RC = 0 ]; then
+    echo "OK home/Liferay beside home/liferay is left alone"
+  else
+    echo "BAD home/Liferay beside home/liferay: '$(entries "$D/home")', rc $RC, '$OUT'"
+  fi
 else
-    skip "a failed rename needs a case-insensitive file system and a non-root user"
+  echo "SKIP home/Liferay beside home/liferay can only exist on a case-sensitive file system"
+fi
+
+# 5. A rename that fails warns with the command to run, leaves the folder as it was, and does not
+#    stop an installer running under set -e.
+if [ $INSENSITIVE = 1 ] && [ -n "${MAKE_RO:-}" ]; then
+  fresh; mkdir -p "$D/home/Liferay"
+  eval "$MAKE_RO"
+  call "$D/home" liferay
+  eval "$MAKE_RW"
+  if [ $RC = 0 ]; then echo "OK a failed rename does not stop the installer"
+  else echo "BAD a failed rename stopped a set -e installer"; fi
+  case "$OUT" in *WARNING*"mv "*Liferay*liferay*) echo "OK a failed rename names the mv to run" ;;
+    *) echo "BAD a failed rename does not say what to run: '$OUT'" ;; esac
+  if [ "$(entries "$D/home")" = "Liferay" ]; then echo "OK a failed rename leaves the folder as it was"
+  else echo "BAD a failed rename left home holding '$(entries "$D/home")'"; fi
+else
+  echo "SKIP a failed rename needs a case-insensitive file system and a way to make it read-only"
+fi
+CASES
+
+# --- host ---
+mkdir -p "$WORK/host"
+if [ "$(id -u)" != 0 ]; then
+    host_ro="chmod a-w '$WORK/host/home'"; host_rw="chmod u+w '$WORK/host/home'"
+else
+    host_ro=""; host_rw=""   # root ignores permissions; the FAT leg covers a failed rename
+fi
+report host "$(MAKE_RO="$host_ro" MAKE_RW="$host_rw" sh "$WORK/cases.sh" "$WORK/host" 2>&1)"
+
+# --- fat and container ---
+if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    if [ "${LFT_HOOK_TEST_ALLOW_SKIP:-0}" = "1" ]; then
+        skip "Docker unavailable, skip explicitly allowed: the FAT and container legs did not run"
+    else
+        fail "Docker unavailable. Without it a Linux run never exercises the rename and a Mac never
+    exercises a case-sensitive file system. Set LFT_HOOK_TEST_ALLOW_SKIP=1 to allow it deliberately."
+    fi
+else
+    cat > "$WORK/legs.sh" <<'LEGS'
+#!/bin/sh
+if ! { dd if=/dev/zero of=/tmp/fat.img bs=1M count=8 2>/dev/null && mkfs.vfat /tmp/fat.img >/dev/null \
+       && mkdir -p /mnt/fat && mount -o loop /tmp/fat.img /mnt/fat; }; then
+  echo "MOUNTFAIL"; exit 0
+fi
+echo "LEG fat"
+MAKE_RO="mount -o remount,ro /mnt/fat" MAKE_RW="mount -o remount,rw /mnt/fat" sh /work/cases.sh /mnt/fat
+umount /mnt/fat
+mkdir -p /tmp/plain
+echo "LEG container"
+sh /work/cases.sh /tmp/plain
+LEGS
+    out="$(docker run --rm --privileged -v "$WORK":/work "$IMAGE" sh /work/legs.sh 2>&1)"
+    if grep -q '^MOUNTFAIL' <<<"$out"; then
+        fail "fat: could not loop-mount a FAT image in a privileged container: $out"
+    elif ! grep -q '^LEG fat' <<<"$out"; then
+        fail "the container did not run: $out"
+    else
+        report fat "$(awk '/^LEG fat/{f=1;next} /^LEG container/{f=0} f' <<<"$out")"
+        report container "$(awk '/^LEG container/{f=1;next} f' <<<"$out")"
+    fi
 fi
 
 echo ""

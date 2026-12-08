@@ -101,7 +101,20 @@ fix_dir_case() {
     fi
   done
   [ -n "$_actual" ] || return 0
-  if mv "${_parent}/${_actual}" "${_parent}/${_name}" 2>/dev/null; then
+  # Through a temporary name: some file systems refuse a rename that changes only the case (FAT on
+  # Linux answers EINVAL), where two ordinary renames work everywhere. If the second step fails,
+  # the folder is put back under its original name.
+  # The installer runs under `set -e`: every step that may fail is a condition, never a bare command.
+  _tmp="${_parent}/.${_name}.case-$$"
+  _renamed=0
+  if mv "${_parent}/${_actual}" "$_tmp" 2>/dev/null; then
+    if mv "$_tmp" "${_parent}/${_name}" 2>/dev/null; then
+      _renamed=1
+    elif ! mv "$_tmp" "${_parent}/${_actual}" 2>/dev/null; then
+      _actual=${_tmp##*/}
+    fi
+  fi
+  if [ "$_renamed" = 1 ]; then
     echo "Renamed ${_parent}/${_actual} to ${_parent}/${_name}: the EDR exclusion matches this folder's name case-sensitively."
   else
     echo "WARNING: ${_parent}/${_actual} must be named ${_name} for the EDR exclusion to cover the client, and it could not be renamed." >&2

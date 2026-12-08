@@ -1,5 +1,13 @@
 [
   {
+    "version": "v1.52.17",
+    "release_date": "2026-12-08",
+    "features": [
+      "The installer now handles an existing Liferay folder in your home folder. On a Mac a capital-L Liferay folder is kept as it is, a folder spelled in any other case is renamed so the security exclusion covers lfr-tunnel, and the install path is reported as it is stored. (These installer changes are already live.)",
+      "lfr-tunnel doctor now checks the install path as it is stored on disk. When the case of a folder name stops the security exclusion covering it, doctor fails the check and names the folder to rename."
+    ]
+  },
+  {
     "version": "v1.52.16",
     "release_date": "2026-12-07",
     "features": [
@@ -31,16 +39,6 @@
       "Windows: a background tunnel, and the tray started with -gui, keep running when you close the window you started them from. -stop now disconnects the tunnel cleanly instead of force-closing it, and disconnecting from the tray no longer closes the tray.",
       "The Windows installer removes a client left in the old runningpoc\\bin folder, takes that folder off your PATH, and puts the new install first.",
       "lfr-tunnel -upgrade never replaces your client with an older version, and lfr-tunnel doctor now tells you where to replace a refused token."
-    ]
-  },
-  {
-    "version": "v1.52.12",
-    "release_date": "2026-11-25",
-    "features": [
-      "The macOS and Linux installer now puts lfr-tunnel on your PATH, so it runs from any new terminal, and tells you the one command to use it in the terminal you installed from.",
-      "Docker: set LFT_CLIENT_BOOTSTRAP to a gateway and the container picks the best region and fails over like the desktop client, instead of staying pinned to that one gateway.",
-      "Custom-domain tunnels report as running: -status-json -subdomain finds them, so LDM no longer stops a custom-domain share about ten seconds after it starts.",
-      "lfr-tunnel -status names the log file the tunnel is actually writing, the same one -background prints."
     ]
   }
 ]

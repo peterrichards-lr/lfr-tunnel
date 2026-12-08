@@ -214,7 +214,8 @@ func samePath(a, b string) bool {
 		return false
 	}
 	for i := range as {
-		if as[i] != bs[i] && !(bs[i] == "liferay" && len(as[i]) == len(bs[i]) && as[i][1:] == bs[i][1:]) {
+		anyFirstLetter := bs[i] == "liferay" && len(as[i]) == len(bs[i]) && as[i][1:] == bs[i][1:]
+		if as[i] != bs[i] && !anyFirstLetter {
 			return false
 		}
 	}

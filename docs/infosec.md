@@ -229,9 +229,12 @@ separate install from the Windows one, with its own settings and its own upgrade
 **macOS** (applied, Alerts):
 
 ```
-/Users/*/liferay/lfr-tunnel/lfr-tunnel
-/Users/*/liferay/lfr-tunnel/lfr-tunnel.old
+/Users/*/?iferay/lfr-tunnel/lfr-tunnel
+/Users/*/?iferay/lfr-tunnel/lfr-tunnel.old
 ```
+
+The `?` (any one character) replaced the `l` of `liferay` on 2026-12-08, so that a `~/Liferay`
+folder is covered as it is (#2655).
 
 **Linux** (applied, Alerts):
 
@@ -251,9 +254,11 @@ C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe
 C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe.old
 ```
 
-The only wildcard is in the username position (`/Users/*/`, `/home/*/`, `C:\Users\*\`); everything
+The only `*` is in the username position (`/Users/*/`, `/home/*/`, `C:\Users\*\`); everything
 after it is matched literally, so the last two directory names and the executable name are all
-load-bearing. On Windows that `*` may span more than one folder level: InfoSec confirmed
+load-bearing. The one exception is the macOS `?`, which matches any single character: InfoSec
+offered it on 2026-12-08 so that a `~/Liferay` folder is covered as it is (#2655). It is supported
+on macOS only. On Windows that `*` may span more than one folder level: InfoSec confirmed
 `C:\Users\*\...` is accepted (SentinelOne recommends `*` to cover all users), but the literal suffix
 may then sit deeper than the user folder, for example under `C:\Users\<name>\Downloads\`. The rule
 is tighter than `*\liferay\...`, not strictly limited to the username level (LRINFOSEC-7091).
@@ -263,18 +268,20 @@ leading `*\` would also span the drive and `Users`.
 **Every rule is lowercase after its root** (`liferay`, not `Liferay`), because that is the case the
 installers ask for. **The EDR matches macOS paths case-sensitively**: InfoSec confirmed it on
 2026-12-08, when a client stored as `/Users/<user>/Liferay/lfr-tunnel/lfr-tunnel` was quarantined on
-every install although the rule above was applied (#2653).
+every install although the lowercase rule was applied (#2653). The macOS rules now start that
+folder with `?` (#2655), so `~/Liferay` is covered; `~/LIFERAY` and a mis-cased inner `lfr-tunnel`
+are not.
 `tests/hooks/test-install-paths.sh` fails on an uppercase letter after the root.
 
 > [!WARNING]
-> **A pre-existing `~/Liferay` folder used to defeat this.** macOS file systems are
-> case-insensitive by default, so if `~/Liferay` (any casing other than `liferay`) already exists,
-> `mkdir ~/liferay` reuses it and the client is stored, and matched, as
-> `~/Liferay/lfr-tunnel/lfr-tunnel`, which the lowercase rule misses. Since #2653 `install.sh`
-> renames such a folder (and a mis-cased `lfr-tunnel` inside it) to the case the rule names, and
-> says so; a case-only rename is safe there, because everything that refers to `~/Liferay` still
-> finds it. `lfr-tunnel doctor` fails the install-path check on a case mismatch. An older client
-> or a manual install can still be affected: fix it with `mv ~/Liferay ~/liferay` and reinstall.
+> **A pre-existing `~/LIFERAY`, or any casing other than `liferay` or `Liferay`, defeats this.**
+> macOS file systems are case-insensitive by default, so `mkdir ~/liferay` reuses such a folder
+> and the client is stored, and matched, under its name. `install.sh` renames it, and a mis-cased
+> `lfr-tunnel` inside it, to `liferay` and `lfr-tunnel`, and says so (#2653); a case-only rename
+> is safe there, because everything that refers to the old spelling still finds it. Since #2655
+> it leaves `~/Liferay` alone, which the `?iferay` rule covers. `lfr-tunnel doctor` fails the
+> install-path check on a case mismatch the rule does not cover, and names the folder to rename.
+> On Linux the rule is lowercase only, and the installer renames as before.
 
 **Package-manager rules are not requested.** An earlier version of this section listed
 `/opt/homebrew/Cellar/lfr-tunnel/*/bin/lfr-tunnel` and `/opt/*/bin/lfr-tunnel`. Homebrew and Scoop

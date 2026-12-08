@@ -2,7 +2,7 @@
 # test-install-paths.sh — the install path must match the EDR exclusion agreed with S1 (#1591)
 #
 #   install dir:  <home>/liferay/lfr-tunnel/
-#   exclusions:   /Users/*/liferay/lfr-tunnel/lfr-tunnel           (macOS)
+#   exclusions:   /Users/*/?iferay/lfr-tunnel/lfr-tunnel           (macOS; any first letter, #2655)
 #                 /home/*/liferay/lfr-tunnel/lfr-tunnel            (Linux)
 #                 C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe    (Windows)
 #
@@ -159,9 +159,9 @@ INFOSEC="${REPO_ROOT}/docs/infosec.md"
 # Whole lines, so a rule cannot pass by containing the right tail behind the wrong head.
 missing_rules=""
 # The .old rules (agreed 2026-11-30) cover the backup the install and --upgrade rename the binary to.
-for rule in '/Users/*/liferay/lfr-tunnel/lfr-tunnel' '/home/*/liferay/lfr-tunnel/lfr-tunnel' \
+for rule in '/Users/*/?iferay/lfr-tunnel/lfr-tunnel' '/home/*/liferay/lfr-tunnel/lfr-tunnel' \
             'C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe' \
-            '/Users/*/liferay/lfr-tunnel/lfr-tunnel.old' '/home/*/liferay/lfr-tunnel/lfr-tunnel.old' \
+            '/Users/*/?iferay/lfr-tunnel/lfr-tunnel.old' '/home/*/liferay/lfr-tunnel/lfr-tunnel.old' \
             'C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe.old'; do
   grep -qxF "$rule" "$INFOSEC" || missing_rules="${missing_rules} ${rule}"
 done

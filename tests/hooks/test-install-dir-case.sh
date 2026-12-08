@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # test-install-dir-case.sh — install.sh gives an existing folder the case the EDR exclusion names (#2653)
 #
-# The exclusion is /Users/*/liferay/lfr-tunnel/lfr-tunnel and the EDR matches it case-sensitively.
+# The exclusion was /Users/*/liferay/lfr-tunnel/lfr-tunnel and the EDR matches it case-sensitively.
+# Since #2655 the macOS rule is /Users/*/?iferay/..., so on macOS the outer folder may keep any
+# first letter (~/Liferay stays), while ~/LIFERAY and an inner LFR-Tunnel are still renamed.
 # APFS is case-insensitive by default, so with ~/Liferay already present the installer reused it
 # and the client was stored, and quarantined, as ~/Liferay/lfr-tunnel/lfr-tunnel.
 #
@@ -57,7 +59,7 @@ fi
 
 # The installer must apply it to both load-bearing folders, before it creates them.
 # shellcheck disable=SC2016  # the literal call text is what is searched for
-call_parent='fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")"'
+call_parent='fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")" "$_outer_any_first"'
 # shellcheck disable=SC2016
 call_dir='fix_dir_case "$(dirname "$INSTALL_DIR")" "$(basename "$INSTALL_DIR")"'
 line_of() { grep -nF -- "$1" "$INSTALLER" | head -n 1 | cut -d: -f1; }
@@ -71,6 +73,14 @@ for call in "$call_parent" "$call_dir"; do
         fail "install.sh does not call, before mkdir: $call"
     fi
 done
+# Any first letter only where the rule allows it: macOS, and the outer folder named liferay (#2655).
+any_first_on="$(grep -n '^  darwin/liferay) _outer_any_first=1 ;;$' "$INSTALLER" | cut -d: -f1)"
+any_first_set="$(grep -n '_outer_any_first=1' "$INSTALLER" | cut -d: -f1 | tr '\n' ' ')"
+if [ -n "$any_first_on" ] && [ "$any_first_set" = "$any_first_on " ]; then
+    pass "install.sh accepts any first letter only for darwin/liferay"
+else
+    fail "install.sh must set _outer_any_first=1 for darwin/liferay alone; found it on line(s): ${any_first_set:-none}"
+fi
 
 # The cases, as a POSIX sh script, so it runs unchanged on the host and in the container.
 # Usage: cases.sh <scratch dir>. To provoke a failed rename it runs $MAKE_RO / $MAKE_RW, which
@@ -169,6 +179,27 @@ if [ $INSENSITIVE = 1 ] && [ -n "${MAKE_RO:-}" ]; then
   else echo "BAD a failed rename left home holding '$(entries "$D/home")'"; fi
 else
   echo "SKIP a failed rename needs a case-insensitive file system and a way to make it read-only"
+fi
+
+# 6. Any first letter (the macOS ?iferay rule, #2655): home/Liferay is covered as stored and left
+#    alone, silently; home/LIFERAY differs beyond the first letter and is still renamed.
+fresh; mkdir -p "$D/home/Liferay/bundles"
+call "$D/home" liferay 1
+if [ "$(entries "$D/home")" = "Liferay" ] && [ -d "$D/home/Liferay/bundles" ] && [ -z "$OUT" ] && [ $RC = 0 ]; then
+  echo "OK with any first letter allowed, home/Liferay is left alone, silently"
+else
+  echo "BAD with any first letter allowed, home/Liferay was touched: '$(entries "$D/home")', rc $RC, '$OUT'"
+fi
+if [ $INSENSITIVE = 1 ]; then
+  fresh; mkdir -p "$D/home/LIFERAY"
+  call "$D/home" liferay 1
+  if [ "$(entries "$D/home")" = "liferay" ] && [ $RC = 0 ]; then
+    echo "OK with any first letter allowed, home/LIFERAY is still renamed to home/liferay"
+  else
+    echo "BAD with any first letter allowed, home/LIFERAY was not renamed: '$(entries "$D/home")', rc $RC, '$OUT'"
+  fi
+else
+  echo "SKIP renaming home/LIFERAY needs a case-insensitive file system"
 fi
 CASES
 

@@ -76,6 +76,7 @@ var (
 // Literals named so goconst does not attribute their package-wide occurrences to this file.
 const (
 	goosWindows             = "windows"
+	goosDarwin              = "darwin"
 	defaultDoctorTarget     = "127.0.0.1"
 	schemeHTTPS             = "https"
 	doctorCheckPreserveHost = "preserve_host"
@@ -180,11 +181,11 @@ func doctorInstallPathCheck(in DoctorInput) (c DoctorCheck) {
 		return c
 	}
 	c.Status = DoctorFail
-	if strings.EqualFold(filepath.Clean(running), filepath.Clean(expected)) {
+	if from, to, ok := caseOnlyDifference(running, expected); ok {
 		c.Detail = append(c.Detail, fmt.Sprintf("Expected %s (%s). The two differ only in the case of a folder name, "+
-			"and the EDR exclusion matches it case-sensitively, so it does not cover this path. Rename the folder to "+
-			"match (for example `mv ~/Liferay ~/liferay`), or run the installer from your gateway again, which renames it.",
-			expected, expectedFrom))
+			"and the EDR exclusion matches it case-sensitively, so it does not cover this path. Rename the folder "+
+			"(`mv %q %q`), or run the installer from your gateway again, which renames it.",
+			expected, expectedFrom, from, to))
 		return c
 	}
 	c.Detail = append(c.Detail, fmt.Sprintf("Expected %s (%s). Reinstall with the installer from your gateway, "+
@@ -192,16 +193,49 @@ func doctorInstallPathCheck(in DoctorInput) (c DoctorCheck) {
 	return c
 }
 
-// samePath compares install paths as the EDR exclusion does. On macOS that is case-sensitively,
-// although APFS is not (#2653): ~/Liferay/lfr-tunnel IS the folder ~/liferay/lfr-tunnel, but the
-// exclusion written for the second does not cover the first. Callers pass on-disk spellings
+// samePath reports whether the running directory a is covered where the expected directory b is,
+// comparing as the EDR exclusion does. On macOS that is case-sensitively, although APFS is not
+// (#2653): ~/LIFERAY/lfr-tunnel IS the folder ~/liferay/lfr-tunnel, but the exclusion does not
+// cover it. The macOS rule is /Users/*/?iferay/... (#2655), so a folder the expected path names
+// `liferay` may have any first letter there: ~/Liferay is covered. Callers pass on-disk spellings
 // (diskCasePath). Windows paths are compared case-insensitively.
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == goosWindows {
+	switch {
+	case runtime.GOOS == goosWindows:
 		return strings.EqualFold(a, b)
+	case a == b:
+		return true
+	case runtime.GOOS != goosDarwin:
+		return false
 	}
-	return a == b
+	as, bs := strings.Split(a, string(filepath.Separator)), strings.Split(b, string(filepath.Separator))
+	if len(as) != len(bs) {
+		return false
+	}
+	for i := range as {
+		if as[i] != bs[i] && !(bs[i] == "liferay" && len(as[i]) == len(bs[i]) && as[i][1:] == bs[i][1:]) {
+			return false
+		}
+	}
+	return true
+}
+
+// caseOnlyDifference reports whether running and expected differ only in case and, if so, the
+// first folder that differs, as it is stored and as it should be named: the rename that fixes it.
+func caseOnlyDifference(running, expected string) (from, to string, ok bool) {
+	running, expected = filepath.Clean(running), filepath.Clean(expected)
+	if !strings.EqualFold(running, expected) {
+		return "", "", false
+	}
+	rs, es := strings.Split(running, string(filepath.Separator)), strings.Split(expected, string(filepath.Separator))
+	for i := range rs {
+		if rs[i] != es[i] {
+			prefix := strings.Join(rs[:i], string(filepath.Separator))
+			return prefix + string(filepath.Separator) + rs[i], prefix + string(filepath.Separator) + es[i], true
+		}
+	}
+	return "", "", false
 }
 
 // diskCasePath returns p with each existing component spelled as the file system stores it. On a

@@ -51,10 +51,20 @@ echo "Testing that install.sh fixes the case of an existing install folder..."
 WORK="$(mktemp -d "${REPO_ROOT}/.install-case-test.XXXXXX")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 
-sed -n '/^# BEGIN fix_dir_case$/,/^# END fix_dir_case$/p' "$INSTALLER" > "$WORK/func.sh"
-if [ ! -s "$WORK/func.sh" ]; then
-    fail "fix_dir_case is not in install.sh between its BEGIN/END markers"
+sed -n -e '/^# BEGIN fix_dir_case$/,/^# END fix_dir_case$/p' \
+       -e '/^# BEGIN disk_name$/,/^# END disk_name$/p' "$INSTALLER" > "$WORK/func.sh"
+if ! grep -q '^fix_dir_case()' "$WORK/func.sh" || ! grep -q '^disk_name()' "$WORK/func.sh"; then
+    fail "fix_dir_case and disk_name must be in install.sh between their BEGIN/END markers"
     echo ""; echo "passed: $PASS  failed: $FAIL"; exit 1
+fi
+
+# The path it reports is the one stored on disk (#2657), built with disk_name for both folders.
+# shellcheck disable=SC2016  # the literal text is what is searched for
+if grep -qxF 'echo "lfr-tunnel installed to ${_shown}"' "$INSTALLER" \
+   && [ "$(grep -c 'disk_name "\$_' "$INSTALLER")" -eq 2 ]; then
+    pass "install.sh reports the install path with both folders spelled as stored"
+else
+    fail "install.sh must report the path built by disk_name for both folders (#2657)"
 fi
 
 # The installer must apply it to both load-bearing folders, before it creates them.
@@ -200,6 +210,23 @@ if [ $INSENSITIVE = 1 ]; then
   fi
 else
   echo "SKIP renaming home/LIFERAY needs a case-insensitive file system"
+fi
+
+# 7. disk_name gives the stored spelling, for the installed-to line (#2657). Run under set -e, as
+#    install.sh runs it inside $( ).
+fresh; mkdir -p "$D/home/Liferay"
+got=$( (set -e; disk_name "$D/home" liferay) 2>&1 ) || got="ABORTED: $got"
+want=liferay; [ $INSENSITIVE = 1 ] && want=Liferay
+if [ "$got" = "$want" ]; then echo "OK disk_name reports home/liferay as stored: $want"
+else echo "BAD disk_name gave '$got' for a folder stored as Liferay, want '$want'"; fi
+got=$( (set -e; disk_name "$D/home" missing) 2>&1 ) || got="ABORTED: $got"
+if [ "$got" = "missing" ]; then echo "OK disk_name gives the name as asked when nothing matches"
+else echo "BAD disk_name gave '$got' for a folder that is not there"; fi
+if [ $INSENSITIVE = 0 ]; then
+  mkdir -p "$D/home/liferay"
+  got=$( (set -e; disk_name "$D/home" liferay) 2>&1 ) || got="ABORTED: $got"
+  if [ "$got" = "liferay" ]; then echo "OK disk_name prefers the exact name beside another case"
+  else echo "BAD disk_name gave '$got' with Liferay beside liferay, want the exact liferay"; fi
 fi
 CASES
 

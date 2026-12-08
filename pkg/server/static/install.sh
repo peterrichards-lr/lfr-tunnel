@@ -129,6 +129,32 @@ fix_dir_case() {
   fi
 }
 # END fix_dir_case
+# disk_name <parent> <name>: name as the file system stores it in parent -- the exact name if it is
+# there, else the one entry that matches it ignoring case, else name itself. On a case-insensitive
+# disk ~/liferay finds ~/Liferay, and only the stored spelling is what the EDR sees (#2657).
+# BEGIN disk_name
+disk_name() {
+  # Not there as asked: on a case-sensitive disk ~/Liferay is not ~/liferay, so do not report it.
+  if [ ! -e "$1/$2" ]; then
+    printf '%s\n' "$2"
+    return 0
+  fi
+  _dn_lower=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  _dn_found=""
+  for _dn_entry in "$1"/* "$1"/.[!.]*; do
+    _dn_base=${_dn_entry##*/}
+    if [ "$_dn_base" = "$2" ]; then
+      _dn_found=$2
+      break
+    fi
+    if [ -z "$_dn_found" ] && [ -e "$_dn_entry" ] \
+       && [ "$(printf '%s' "$_dn_base" | tr '[:upper:]' '[:lower:]')" = "$_dn_lower" ]; then
+      _dn_found=$_dn_base
+    fi
+  done
+  printf '%s\n' "${_dn_found:-$2}"
+}
+# END disk_name
 # The macOS rule is /Users/*/?iferay/lfr-tunnel/lfr-tunnel (#2655), so there the outer liferay
 # folder may keep any first letter. The Linux rule names liferay exactly, as before.
 _outer_any_first=0
@@ -179,7 +205,12 @@ else
   fi
   exit 1
 fi
-echo "lfr-tunnel installed to ${INSTALL_PATH}"
+# Reported as stored, so the line matches `which`, doctor and any EDR alert (#2657): with ~/Liferay
+# kept on macOS (#2655), INSTALL_PATH still reads ~/liferay. Only the message uses it.
+_root=$(dirname "$(dirname "$INSTALL_DIR")")
+_shown="${_root}/$(disk_name "$_root" "$(basename "$(dirname "$INSTALL_DIR")")")"
+_shown="${_shown}/$(disk_name "$_shown" "$(basename "$INSTALL_DIR")")/lfr-tunnel"
+echo "lfr-tunnel installed to ${_shown}"
 
 # The ~/.ldm/bin link is retired (#2579): LDM 2.25.0 and later find the client through
 # LDM_LFR_TUNNEL_BIN below or the install path itself, and the link only cost a second EDR rule.

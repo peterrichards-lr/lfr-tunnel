@@ -77,6 +77,54 @@ esac
 
 INSTALL_PATH="${INSTALL_DIR}/lfr-tunnel"
 
+# Give an existing folder the case the EDR exclusion names (#2653). The exclusion is
+# /Users/*/liferay/lfr-tunnel/lfr-tunnel and the EDR matches it case-sensitively, but APFS is
+# case-insensitive by default: with ~/Liferay already present, `mkdir -p ~/liferay/lfr-tunnel`
+# reuses it, and the client is stored -- and quarantined -- as ~/Liferay/lfr-tunnel/lfr-tunnel.
+# A case-only rename is safe there, since everything that refers to ~/Liferay still resolves.
+# On a case-sensitive file system ~/Liferay and ~/liferay are different folders: the exact name
+# is then either present or about to be created, and nothing is renamed.
+# BEGIN fix_dir_case
+fix_dir_case() {
+  _parent=$1
+  _name=$2
+  # Nothing by that name in any case: nothing to do.
+  [ -d "${_parent}/${_name}" ] || return 0
+  _lower=$(printf '%s' "$_name" | tr '[:upper:]' '[:lower:]')
+  _actual=""
+  for _entry in "$_parent"/* "$_parent"/.[!.]*; do
+    _base=${_entry##*/}
+    # The exact name is stored: nothing to do.
+    [ "$_base" = "$_name" ] && return 0
+    if [ -z "$_actual" ] && [ "$(printf '%s' "$_base" | tr '[:upper:]' '[:lower:]')" = "$_lower" ]; then
+      _actual=$_base
+    fi
+  done
+  [ -n "$_actual" ] || return 0
+  # Through a temporary name: some file systems refuse a rename that changes only the case (FAT on
+  # Linux answers EINVAL), where two ordinary renames work everywhere. If the second step fails,
+  # the folder is put back under its original name.
+  # The installer runs under `set -e`: every step that may fail is a condition, never a bare command.
+  _tmp="${_parent}/.${_name}.case-$$"
+  _renamed=0
+  if mv "${_parent}/${_actual}" "$_tmp" 2>/dev/null; then
+    if mv "$_tmp" "${_parent}/${_name}" 2>/dev/null; then
+      _renamed=1
+    elif ! mv "$_tmp" "${_parent}/${_actual}" 2>/dev/null; then
+      _actual=${_tmp##*/}
+    fi
+  fi
+  if [ "$_renamed" = 1 ]; then
+    echo "Renamed ${_parent}/${_actual} to ${_parent}/${_name}: the EDR exclusion matches this folder's name case-sensitively."
+  else
+    echo "WARNING: ${_parent}/${_actual} must be named ${_name} for the EDR exclusion to cover the client, and it could not be renamed." >&2
+    echo "  Rename it yourself, then run this installer again:  mv \"${_parent}/${_actual}\" \"${_parent}/${_name}\"" >&2
+  fi
+}
+# END fix_dir_case
+fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")"
+fix_dir_case "$(dirname "$INSTALL_DIR")" "$(basename "$INSTALL_DIR")"
+
 # Ensure the target installation directory exists
 if [ ! -d "$INSTALL_DIR" ]; then
   if mkdir -p "$INSTALL_DIR" 2>/dev/null; then

@@ -75,7 +75,6 @@ var (
 
 // Literals named so goconst does not attribute their package-wide occurrences to this file.
 const (
-	goosDarwin              = "darwin"
 	goosWindows             = "windows"
 	defaultDoctorTarget     = "127.0.0.1"
 	schemeHTTPS             = "https"
@@ -143,6 +142,8 @@ func doctorInstallPathCheck(in DoctorInput) (c DoctorCheck) {
 		c.Detail = []string{fmt.Sprintf("Could not resolve your home directory: %v.", err)}
 		return c
 	}
+	// As stored on disk, not as typed: the EDR matches the stored name, case included (#2653).
+	exe, home = diskCasePath(exe), diskCasePath(home)
 	running := filepath.Dir(exe)
 	c.Detail = []string{"Running from " + exe + "."}
 
@@ -179,18 +180,65 @@ func doctorInstallPathCheck(in DoctorInput) (c DoctorCheck) {
 		return c
 	}
 	c.Status = DoctorFail
+	if strings.EqualFold(filepath.Clean(running), filepath.Clean(expected)) {
+		c.Detail = append(c.Detail, fmt.Sprintf("Expected %s (%s). The two differ only in the case of a folder name, "+
+			"and the EDR exclusion matches it case-sensitively, so it does not cover this path. Rename the folder to "+
+			"match (for example `mv ~/Liferay ~/liferay`), or run the installer from your gateway again, which renames it.",
+			expected, expectedFrom))
+		return c
+	}
 	c.Detail = append(c.Detail, fmt.Sprintf("Expected %s (%s). Reinstall with the installer from your gateway, "+
 		"or run `lfr-tunnel --upgrade`, to put it there.", expected, expectedFrom))
 	return c
 }
 
+// samePath compares install paths as the EDR exclusion does. On macOS that is case-sensitively,
+// although APFS is not (#2653): ~/Liferay/lfr-tunnel IS the folder ~/liferay/lfr-tunnel, but the
+// exclusion written for the second does not cover the first. Callers pass on-disk spellings
+// (diskCasePath). Windows paths are compared case-insensitively.
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == goosWindows || runtime.GOOS == goosDarwin {
-		// Case-insensitive file systems by default on both.
+	if runtime.GOOS == goosWindows {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// diskCasePath returns p with each existing component spelled as the file system stores it. On a
+// case-insensitive file system, ~/liferay finds a folder stored as ~/Liferay, and only the stored
+// name says which. A component that does not resolve as given, or whose folder cannot be listed,
+// is kept as given with everything after it: on a case-sensitive file system ~/Liferay is not
+// ~/liferay, so finding one must not rename the other.
+func diskCasePath(p string) string {
+	p = filepath.Clean(p)
+	vol := filepath.VolumeName(p)
+	rest := strings.TrimPrefix(p[len(vol):], string(filepath.Separator))
+	if rest == "" || !filepath.IsAbs(p) {
+		return p
+	}
+	parts := strings.Split(rest, string(filepath.Separator))
+	cur := vol + string(filepath.Separator)
+	for i, part := range parts {
+		if _, err := os.Lstat(filepath.Join(cur, part)); err != nil {
+			return filepath.Join(append([]string{cur}, parts[i:]...)...)
+		}
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return filepath.Join(append([]string{cur}, parts[i:]...)...)
+		}
+		stored := part
+		for _, e := range entries {
+			if e.Name() == part {
+				stored = part
+				break
+			}
+			if strings.EqualFold(e.Name(), part) {
+				stored = e.Name()
+			}
+		}
+		cur = filepath.Join(cur, stored)
+	}
+	return cur
 }
 
 func doctorPreserveHostCheck(in DoctorInput) DoctorCheck {

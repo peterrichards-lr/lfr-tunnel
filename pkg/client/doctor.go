@@ -206,7 +206,9 @@ func samePath(a, b string) bool {
 
 // diskCasePath returns p with each existing component spelled as the file system stores it. On a
 // case-insensitive file system, ~/liferay finds a folder stored as ~/Liferay, and only the stored
-// name says which. Components that cannot be listed, and everything after them, are kept as given.
+// name says which. A component that does not resolve as given, or whose folder cannot be listed,
+// is kept as given with everything after it: on a case-sensitive file system ~/Liferay is not
+// ~/liferay, so finding one must not rename the other.
 func diskCasePath(p string) string {
 	p = filepath.Clean(p)
 	vol := filepath.VolumeName(p)
@@ -217,6 +219,9 @@ func diskCasePath(p string) string {
 	parts := strings.Split(rest, string(filepath.Separator))
 	cur := vol + string(filepath.Separator)
 	for i, part := range parts {
+		if _, err := os.Lstat(filepath.Join(cur, part)); err != nil {
+			return filepath.Join(append([]string{cur}, parts[i:]...)...)
+		}
 		entries, err := os.ReadDir(cur)
 		if err != nil {
 			return filepath.Join(append([]string{cur}, parts[i:]...)...)

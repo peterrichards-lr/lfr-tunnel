@@ -24,7 +24,12 @@ func caseInsensitive(t *testing.T, dir string) bool {
 // it, and the client runs as ~/liferay/... (the PATH entry's spelling) while being stored, and
 // matched by the EDR, as ~/Liferay/.... doctor called that PASS.
 func TestDoctorInstallPath_FolderStoredInAnotherCaseFails(t *testing.T) {
-	home := t.TempDir()
+	// Resolved, as doctor resolves the executable: /var -> /private/var on macOS, and Windows'
+	// 8.3 short names (RUNNER~1) to long ones.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !caseInsensitive(t, home) {
 		t.Skip("needs a case-insensitive file system, where ~/Liferay is the folder ~/liferay")
 	}
@@ -76,7 +81,8 @@ func TestDiskCasePath(t *testing.T) {
 	if got := diskCasePath(exact); got != exact {
 		t.Errorf("an exactly spelled path changed: %s -> %s", exact, got)
 	}
-	if got := diskCasePath("relative/path"); got != "relative/path" {
-		t.Errorf("a relative path changed: %s", got)
+	rel := filepath.Join("relative", "path")
+	if got := diskCasePath(rel); got != rel {
+		t.Errorf("a relative path changed: %s -> %s", rel, got)
 	}
 }

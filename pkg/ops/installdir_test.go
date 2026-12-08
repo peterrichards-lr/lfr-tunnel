@@ -61,7 +61,7 @@ const servedDefaults = `{
 func TestSection3RulesParseFromTheCommittedDoc(t *testing.T) {
 	rules := realSection3Rules(t)
 	for osName, want := range map[string]string{
-		"macOS":   "/Users/*/liferay/lfr-tunnel/lfr-tunnel",
+		"macOS":   "/Users/*/?iferay/lfr-tunnel/lfr-tunnel",
 		"Linux":   "/home/*/liferay/lfr-tunnel/lfr-tunnel",
 		"Windows": `C:\Users\*\liferay\lfr-tunnel\lfr-tunnel.exe`,
 	} {
@@ -89,7 +89,9 @@ func TestDefaultInstallDirsAreCoveredBySection3(t *testing.T) {
 func TestCoveredByRefusesPathsOutsideTheRules(t *testing.T) {
 	rules := realSection3Rules(t)
 	for _, tc := range []struct{ dir, osName string }{
-		{"~/Liferay/lfr-tunnel", "macOS"},        // case: the EDR may match case-sensitively
+		{"~/LIFERAY/lfr-tunnel", "macOS"},        // case: ?iferay frees only the first letter (#2655)
+		{"~/Liferay/lfr-tunnel", "Linux"},        // case: the Linux rule names liferay exactly
+		{"~/Liferay/LFR-Tunnel", "macOS"},        // case: the inner folder is literal
 		{"~/runningpoc/bin", "macOS"},            // the workstation in §3's IMPORTANT note
 		{"/opt/lfr-tunnel", "Linux"},             // absolute, outside /home
 		{"liferay/lfr-tunnel", "Linux"},          // relative
@@ -111,6 +113,10 @@ func TestCoveredByRefusesPathsOutsideTheRules(t *testing.T) {
 	// An absolute path under one user's home is still under the wildcard.
 	if rule := coveredBy(`C:\Users\alice\liferay\lfr-tunnel`, "Windows", rules); rule == "" {
 		t.Error("an absolute path in one user's home should be covered by the Windows rule")
+	}
+	// The macOS rule is ?iferay (#2655): a capital-L folder is covered there.
+	if rule := coveredBy("~/Liferay/lfr-tunnel", "macOS", rules); rule == "" {
+		t.Error("~/Liferay/lfr-tunnel should be covered by the macOS ?iferay rule")
 	}
 }
 
@@ -146,7 +152,7 @@ func TestCheckInstallDirReportsADisagreement(t *testing.T) {
 // Two gateways agreeing on a value §3 does not cover is still a failure.
 func TestCheckInstallDirReportsAnUncoveredPathTheyAgreeOn(t *testing.T) {
 	rules := realSection3Rules(t)
-	wrong := `{"macos_arm64": {"install_dir": "~/Liferay/lfr-tunnel"}}`
+	wrong := `{"macos_arm64": {"install_dir": "~/LIFERAY/lfr-tunnel"}}`
 	a := versionServer(t, http.StatusOK, wrong)
 	b := versionServer(t, http.StatusOK, wrong)
 

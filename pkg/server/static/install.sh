@@ -77,17 +77,20 @@ esac
 
 INSTALL_PATH="${INSTALL_DIR}/lfr-tunnel"
 
-# Give an existing folder the case the EDR exclusion names (#2653). The exclusion is
+# Give an existing folder the case the EDR exclusion names (#2653). The exclusion was
 # /Users/*/liferay/lfr-tunnel/lfr-tunnel and the EDR matches it case-sensitively, but APFS is
 # case-insensitive by default: with ~/Liferay already present, `mkdir -p ~/liferay/lfr-tunnel`
 # reuses it, and the client is stored -- and quarantined -- as ~/Liferay/lfr-tunnel/lfr-tunnel.
 # A case-only rename is safe there, since everything that refers to ~/Liferay still resolves.
 # On a case-sensitive file system ~/Liferay and ~/liferay are different folders: the exact name
 # is then either present or about to be created, and nothing is renamed.
+# A third argument of 1 accepts any first letter, as the macOS rule /Users/*/?iferay/... does
+# (#2655): ~/Liferay is then left as it is, while ~/LIFERAY is still renamed.
 # BEGIN fix_dir_case
 fix_dir_case() {
   _parent=$1
   _name=$2
+  _any_first=${3:-0}
   # Nothing by that name in any case: nothing to do.
   [ -d "${_parent}/${_name}" ] || return 0
   _lower=$(printf '%s' "$_name" | tr '[:upper:]' '[:lower:]')
@@ -101,6 +104,10 @@ fix_dir_case() {
     fi
   done
   [ -n "$_actual" ] || return 0
+  # Covered as stored: only the first letter differs, and the rule matches any first letter.
+  if [ "$_any_first" = 1 ] && [ "${_actual#?}" = "${_name#?}" ]; then
+    return 0
+  fi
   # Through a temporary name: some file systems refuse a rename that changes only the case (FAT on
   # Linux answers EINVAL), where two ordinary renames work everywhere. If the second step fails,
   # the folder is put back under its original name.
@@ -122,7 +129,13 @@ fix_dir_case() {
   fi
 }
 # END fix_dir_case
-fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")"
+# The macOS rule is /Users/*/?iferay/lfr-tunnel/lfr-tunnel (#2655), so there the outer liferay
+# folder may keep any first letter. The Linux rule names liferay exactly, as before.
+_outer_any_first=0
+case "${OS}/$(basename "$(dirname "$INSTALL_DIR")")" in
+  darwin/liferay) _outer_any_first=1 ;;
+esac
+fix_dir_case "$(dirname "$(dirname "$INSTALL_DIR")")" "$(basename "$(dirname "$INSTALL_DIR")")" "$_outer_any_first"
 fix_dir_case "$(dirname "$INSTALL_DIR")" "$(basename "$INSTALL_DIR")"
 
 # Ensure the target installation directory exists

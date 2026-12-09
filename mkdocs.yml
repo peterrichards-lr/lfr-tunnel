@@ -164,6 +164,7 @@ nav:
   # renamed or reordered. check_docs_rendered.py holds the built site to it. Moving a page between
   # sections is a nav edit only: the file stays put, so its published URL does not change.
   - Tutorials:
+    - Quick start: quickstart.md
     - Getting started: getting_started.md
   - How-to guides:
     - Client:

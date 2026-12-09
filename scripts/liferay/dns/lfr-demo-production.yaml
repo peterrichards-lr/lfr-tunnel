@@ -55,6 +55,14 @@
 #   - lfr-demo.online's `@`/`*` are CNAME aliases (lfr-demo.se is the single
 #     master domain for the apex IP), not independent A/AAAA -- see the
 #     inline comment on those records.
+#
+# RECORDS OWNED ELSEWHERE. `dns plan`/`dns apply` only ever create or update the
+# records listed below; they never delete, and a record not listed here is not
+# drift. Records another stack owns are therefore left OUT on purpose, so this
+# tool never fights the stack that manages them:
+#   - memory.lfr-demo.se (alias A/AAAA to an API Gateway custom domain) and its
+#     ACM validation CNAME: owned by lfr-agent-memory's CDK stack. The label is
+#     reserved in pkg/server/auth.go so no tunnel can claim it (#2667).
 
 domains:
   - zone: lfr-demo.se

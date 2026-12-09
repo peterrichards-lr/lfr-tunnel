@@ -241,6 +241,10 @@ var (
 		"test":    true,
 		"prod":    true,
 		"status":  true,
+		// Served by a sibling project's API Gateway, not by a tunnel: its own DNS record
+		// overrides the wildcard for this one name, so a tunnel holding it could never be
+		// reached (#2667). Must be live on every gateway before that record exists.
+		"memory": true,
 	}
 )
 

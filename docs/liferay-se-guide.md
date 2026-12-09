@@ -11,6 +11,9 @@ gateway's real domains.
 > **Sign in with Liferay SSO. No registration or approval.** Install the client, run
 > `lfr-tunnel login`, sign in with your `@liferay.com` account through Okta, and start a tunnel.
 > It takes minutes.
+>
+> **Just want the commands?** The one-page [Quick start](quickstart.md) has them, with
+> copy-paste recipes. This guide is the full version.
 
 For general architecture, self-hosting instructions, and configuration reference, see the main [README](https://github.com/peterrichards-lr/lfr-tunnel#readme) and [Architecture Guide](architecture.md).
 
@@ -459,4 +462,4 @@ Ngrok is a popular commercial tunnel provider. Note that running raw unsigned ng
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

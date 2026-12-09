@@ -20,6 +20,7 @@ Unlike generic tunneling tools, `lfr-tunnel` is built specifically for Liferay:
 To prevent information overload, our documentation is divided into dedicated, topic-specific guides. They are also published as a searchable site at **[peterrichards-lr.github.io/lfr-tunnel](https://peterrichards-lr.github.io/lfr-tunnel/)**, whose front door is the [documentation hub](docs/README.md).
 
 ### 🚀 Getting Started & CLI Usage
+*   **[Quick Start](docs/quickstart.md)** — Liferay employees: install, sign in and share your local Liferay in about five minutes, with copy-paste recipes for LDM, a workspace, Tomcat and Docker. **Start here.**
 *   **[Getting Started Guide](docs/getting_started.md)** — Step-by-step instructions to install the client CLI (`lfr-tunnel`), register for access, claim your Personal Access Token (PAT), and connect your first tunnel.
 *   **[Client configuration file](docs/client_configuration.md)** — Complete reference for `~/.lfr-tunnel/config.yaml`: every setting with its type, default and flag/environment equivalent, how flags, environment and file interact, and why `server_url:` avoids the pinning that `-pin` applies.
 *   **[Liferay Employee Quick-Start Guide](docs/liferay-se-guide.md)** — Quickstart for Liferay employees on the hosted gateway, Dockerized wrapper scripts, EDR/SentinelOne bypass instructions, and Tomcat/Docker network setups.
@@ -72,4 +73,4 @@ Found something wrong or out of date? [Open an issue](https://github.com/peterri
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

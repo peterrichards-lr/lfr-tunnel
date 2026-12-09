@@ -10,8 +10,9 @@ This guide walks you through installing the client, getting a token from your ga
 > [!TIP]
 > **Liferay employees:** use the hosted gateway `tunnel.lfr-demo.se` and sign in with
 > **Liferay SSO (Okta)**. There is no registration or approval step: install, run
-> `lfr-tunnel login`, sign in, and you are ready. Follow the [Liferay Employee Quick-Start Guide](liferay-se-guide.md),
-> which covers the hosted gateway's domains, install path and Liferay configuration.
+> `lfr-tunnel login`, sign in, and you are ready. The one-page [Quick start](quickstart.md) gets
+> you running in about five minutes; the [Liferay Employee Quick-Start Guide](liferay-se-guide.md)
+> covers the hosted gateway's domains, install path and Liferay configuration in full.
 
 ---
 
@@ -677,4 +678,4 @@ Bodies are capped at 10 KB each. Prefer the Inspector at `http://localhost:4040`
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-30* | *Last Reviewed: 2026-11-30*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

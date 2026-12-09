@@ -9,6 +9,7 @@ Liferay Tunnel (`lfr-tunnel`) securely exposes a local Liferay environment — a
 
 | I want to… | Go to |
 |---|---|
+| Get a tunnel running in five minutes (Liferay employees) | [Quick start](quickstart.md) |
 | Share my local Liferay with someone, for the first time | [Getting Started](getting_started.md) |
 | Set my client up once and stop passing flags | [Client configuration file](client_configuration.md) |
 | Get set up as a Liferay employee | [Liferay Employee Quick-Start Guide](liferay-se-guide.md) |
@@ -25,6 +26,7 @@ Liferay Tunnel (`lfr-tunnel`) securely exposes a local Liferay environment — a
 
 ### Client guides
 
+- **[Quick start](quickstart.md)**: One page for Liferay employees: install, sign in, start a tunnel, and copy-paste recipes for LDM, a workspace, Tomcat and Docker.
 - **[Getting Started Guide](getting_started.md)**: Learn the basic concepts, registration flow, and how to start your first tunnel.
 - **[Client configuration file](client_configuration.md)**: Complete key reference for `~/.lfr-tunnel/config.yaml` — every setting, its flag and environment equivalents, which of the three wins, and why `server_url:` is not the same as `-pin`.
 - **[Liferay Employee Quick-Start Guide](liferay-se-guide.md)**: For Liferay employees using the hosted gateway: Liferay SSO sign-in, the EDR install path, LDM, and Liferay configuration.
@@ -65,4 +67,4 @@ Three community tools from the same maintainer. None is an official Liferay prod
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

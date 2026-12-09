@@ -44,7 +44,8 @@ func (s *portalService) CreateReservation(user *db.User, subdomain, domain, ip s
 		return nil, ErrInvalidRequest
 	}
 
-	if !isValidSubdomain(subdomain) {
+	// Reservations are made on central, whose reserved set is its config (#2667).
+	if reserved, _ := reservedSet(s.cfg.ReservedSubdomains); !isValidSubdomainIn(subdomain, reserved) {
 		return nil, ErrInvalidRequest
 	}
 

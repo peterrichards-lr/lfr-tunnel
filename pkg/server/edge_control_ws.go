@@ -188,6 +188,35 @@ type ControlMessage struct {
 	// then refused them. CurrentSessionSecretID is reused on the way up to say which generation
 	// the node is now MINTING with, which is the question a commit has to answer.
 	AcceptedSessionSecretIDs []string `json:"accepted_session_secret_ids,omitempty"`
+	// ReservedSubdomains carries central's effective reserved-subdomain list down to an edge,
+	// on the reserved_subdomains frame (#2667). Always the whole list, never a change.
+	ReservedSubdomains []string `json:"reserved_subdomains,omitempty"`
+}
+
+// reservedSubdomainsFrameType is the frame that carries central's reserved-subdomain list.
+const reservedSubdomainsFrameType = "reserved_subdomains"
+
+// SendReservedSubdomains tells one edge the reserved-subdomain list central enforces, so the
+// list is configured in one place (#2667). A miss is logged, not retried: the edge keeps its
+// fallback list and is told again on its next handshake.
+func (s *Server) SendReservedSubdomains(nodeID string) {
+	if s.registry == nil {
+		return
+	}
+	payload, err := json.Marshal(ControlMessage{Type: reservedSubdomainsFrameType, ReservedSubdomains: s.registry.ReservedSubdomains()})
+	if err != nil {
+		slog.Error(fmt.Sprintf("[Edge WS] Could not encode the reserved subdomains for %s: %v", nodeID, err))
+		return
+	}
+	s.edgeClientsMu.RLock()
+	conn, exists := s.edgeClients[nodeID]
+	s.edgeClientsMu.RUnlock()
+	if !exists {
+		return
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+		slog.Warn(fmt.Sprintf("[Edge WS] Reserved subdomains for %s failed to send: %v", nodeID, err))
+	}
 }
 
 // nodeSetFrameType is the control-channel frame that carries central's roster fingerprint
@@ -351,6 +380,10 @@ func (s *Server) handleEdgeControlWS(w http.ResponseWriter, r *http.Request) {
 		// minted the moment it comes back -- nothing here waits for the whole fleet to be
 		// present, because edge-us and edge-sa never are.
 		s.SendVisitorSessionSecrets(nodeID)
+		// And the reserved subdomains (#2667), so the list is configured on central only. A
+		// config change on central means a restart, which drops every edge's connection, so
+		// the handshake is the only moment the list needs sending.
+		s.SendReservedSubdomains(nodeID)
 		// This node connecting IS a roster change -- it has just moved from
 		// regions_unavailable to regions on /api/version -- so every edge is told, not
 		// just this one. The broadcast reaches the node that just registered too, which
@@ -1351,6 +1384,21 @@ func (s *Server) runEdgeControlChannel() {
 				// a person cares about is on the client side, where node_set_changed is
 				// already logged with both values.
 				s.setUpstreamNodeSet(msg.NodeSet)
+			case reservedSubdomainsFrameType:
+				// Central's reserved-subdomain list (#2667). Central is the source of truth;
+				// this node's own list (its config, else the built-in default) only covers the
+				// time before the first handshake. Central always sends the whole effective
+				// list, so the frame arriving means "this is the list" -- an empty one
+				// included, which omitempty decodes as nil and must not read as "use default".
+				list := msg.ReservedSubdomains
+				if s.registry == nil {
+					break
+				}
+				if list == nil {
+					list = []string{}
+				}
+				s.registry.SetReservedSubdomains(list)
+				slog.Info(fmt.Sprintf("[Edge Control] Control plane set %d reserved subdomain(s)", len(list)))
 			case visitorSessionSecretFrameType:
 				// Central telling this node how to sign and check visitor session cookies
 				// (#2181). Held in memory only, like the schedule and the node set above:

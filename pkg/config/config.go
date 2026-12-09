@@ -181,7 +181,12 @@ type ServerConfig struct {
 	// Zero disables it, which is the pre-#1679 behaviour, so an existing deployment that has
 	// not set it keeps working exactly as before.
 	PortalSessionMaxLifetime time.Duration `yaml:"portal_session_max_lifetime"`
-	MinClientVersion         string        `yaml:"min_client_version"`
+	// ReservedSubdomains are the labels no tunnel or reservation may claim, typically because
+	// another service owns that hostname's DNS record (#2667). Absent means the built-in list;
+	// present REPLACES it, so copy the defaults from server-config.example.yaml and add to
+	// them. Each gateway reads its own copy: keep central and every edge identical.
+	ReservedSubdomains []string `yaml:"reserved_subdomains"`
+	MinClientVersion   string   `yaml:"min_client_version"`
 	// MinClientVersionGraceDays is how long a client below min_client_version keeps being
 	// accepted after this gateway first sees it below the floor (#1988). Measured from that
 	// client's own first sight, not from a global effective date, so somebody returning from

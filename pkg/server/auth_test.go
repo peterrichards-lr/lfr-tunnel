@@ -170,7 +170,7 @@ func TestRegistryCheckSubdomain(t *testing.T) {
 	if available || !strings.Contains(reason, "reserved") {
 		t.Errorf("expected memory to be reserved, got available=%v, reason=%q", available, reason)
 	}
-	if isValidSubdomain("Memory") {
+	if reg.isValidSubdomain("Memory") {
 		t.Error("expected isValidSubdomain to refuse memory (any case) as reserved")
 	}
 

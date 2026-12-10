@@ -14,6 +14,16 @@ import ModalShell from '../components/ModalShell';
  * material is on that endpoint by construction -- generation ids are labels, and the rest is
  * timestamps and node names.
  */
+/**
+ * The shape of GET /api/admin/reserved-subdomains (#2669). Mirrors reservedSubdomainsView in
+ * pkg/server/api_reserved_subdomains.go: the list central enforces and sends to every edge.
+ */
+type ReservedSubdomains = {
+  configured: boolean;
+  names: { name: string; source: 'built-in' | 'config' }[];
+  not_reserved_defaults: string[];
+};
+
 type SessionKeyNodeStatus = { node_id: string; why: string };
 type SessionKeyRotation = {
   at: string;
@@ -175,6 +185,11 @@ export default function AdminSettings() {
   const [serverConfig, setServerConfig] = useState('');
   const [configError, setConfigError] = useState('');
 
+  // Reserved subdomains (#2669). null is "not loaded"; the error says so rather than the card
+  // rendering an empty list, which would read as "nothing is reserved".
+  const [reserved, setReserved] = useState<ReservedSubdomains | null>(null);
+  const [reservedError, setReservedError] = useState('');
+
   const [webhookTesting, setWebhookTesting] = useState(false);
 
   // How admin alerts reach Slack (#2435): off, the channel's email address, or the webhook --
@@ -329,6 +344,24 @@ export default function AdminSettings() {
     }
   };
 
+  // Its own request and error, for the same reason as fetchSessionKeys above.
+  const fetchReserved = async () => {
+    try {
+      const res = await axios.get('/api/admin/reserved-subdomains');
+      setReserved(res.data);
+      setReservedError('');
+    } catch (e: any) {
+      setReserved(null);
+      setReservedError(
+        e.response?.data?.error ||
+          t(
+            'reserved_load_failed',
+            'The reserved subdomain list could not be read.',
+          ),
+      );
+    }
+  };
+
   // The manual trigger. The confirmation is the point of the two-step: a rotation is fleet-wide.
   const rotateSessionKeys = async () => {
     setSessionKeysRotating(true);
@@ -359,6 +392,7 @@ export default function AdminSettings() {
   useEffect(() => {
     fetchAllData();
     fetchSessionKeys();
+    fetchReserved();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1258,6 +1292,92 @@ export default function AdminSettings() {
             Clear Broadcast
           </button>
         </div>
+      </div>
+
+      {/* Reserved subdomains (#2669). Built-in names are muted and names added by
+          reserved_subdomains: are in the normal text colour, so what the config added stands
+          out. Built-in names a configured list leaves out are shown struck through: they are
+          claimable, and otherwise only a startup log line says so. */}
+      <div
+        className="card"
+        id="card-reserved-subdomains"
+        data-testid="reserved-subdomains-card"
+      >
+        <h4 className="section-title mb-xs">
+          {t('reserved_title', 'Reserved Subdomains')}
+        </h4>
+        <p className="text-sm text-muted mb-md">
+          {t(
+            'reserved_desc',
+            'No tunnel or reservation can claim these names. Central enforces this list and sends it to every edge.',
+          )}
+        </p>
+        {reservedError ? (
+          <div className="text-danger">{reservedError}</div>
+        ) : !reserved ? (
+          <Skeleton />
+        ) : (
+          <>
+            <p className="text-sm mb-md" data-testid="reserved-source">
+              {reserved.configured
+                ? t(
+                    'reserved_source_config',
+                    'In force: reserved_subdomains in server-config.yaml, which replaces the built-in list.',
+                  )
+                : t(
+                    'reserved_source_builtin',
+                    'In force: the built-in list. Set reserved_subdomains in server-config.yaml to change it.',
+                  )}
+            </p>
+            <ul className="reserved-names" data-testid="reserved-names">
+              {reserved.names.map((n) => (
+                <li
+                  key={n.name}
+                  className={`reserved-name ${n.source === 'config' ? 'reserved-name-config' : 'reserved-name-builtin'}`}
+                  data-source={n.source}
+                  title={
+                    n.source === 'config'
+                      ? t(
+                          'reserved_legend_config',
+                          'Added by reserved_subdomains',
+                        )
+                      : t('reserved_legend_builtin', 'Built-in')
+                  }
+                >
+                  {n.name}
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted mt-sm">
+              <span className="reserved-name reserved-name-builtin">
+                {t('reserved_legend_builtin', 'Built-in')}
+              </span>{' '}
+              <span className="reserved-name reserved-name-config">
+                {t('reserved_legend_config', 'Added by reserved_subdomains')}
+              </span>
+            </p>
+            {reserved.not_reserved_defaults.length > 0 && (
+              <div className="mt-md" data-testid="reserved-left-out">
+                <p className="text-sm text-danger mb-xs">
+                  {t(
+                    'reserved_left_out',
+                    'Built-in names left out of reserved_subdomains. A tunnel can claim these:',
+                  )}
+                </p>
+                <ul className="reserved-names">
+                  {reserved.not_reserved_defaults.map((name) => (
+                    <li
+                      key={name}
+                      className="reserved-name reserved-name-dropped"
+                    >
+                      {name}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {(user.role === 'owner' || user.role === 'admin') && (

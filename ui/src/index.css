@@ -3505,3 +3505,34 @@ input[type='checkbox'] {
   color: var(--status-warning-text);
   border-bottom-color: var(--status-warning-border);
 }
+
+/* Reserved subdomains on System Settings (#2669). Built-in names are muted and names added by
+   reserved_subdomains: are in the normal text colour, so what the config added stands out. A
+   built-in name the configured list leaves out is struck through: it is claimable. */
+.reserved-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.reserved-name {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 12px;
+}
+.reserved-name-builtin {
+  color: var(--text-muted);
+}
+.reserved-name-config {
+  color: var(--text-main);
+  font-weight: 600;
+}
+.reserved-name-dropped {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}

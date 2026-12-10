@@ -41,6 +41,29 @@ disable_brew: true
 disable_scoop: true
 disable_api_rate_limit: true
 
+# Reserved subdomains (#2669). Deliberately NOT the built-in list: it leaves out `blog` and adds
+# `e2e-reserved`, so reserved_subdomains_card.spec.ts sees all three cases the System Settings
+# card distinguishes (built-in, added by config, built-in but left out).
+reserved_subdomains:
+  - admin
+  - api
+  - assets
+  - auth
+  - billing
+  - dev
+  - git
+  - mail
+  - memory
+  - portal
+  - prod
+  - root
+  - static
+  - status
+  - test
+  - tunnel
+  - www
+  - e2e-reserved
+
 client_platforms:
   macos_arm64:
     url: "http://lfr-demo.local:8080/static/downloads/lfr-tunnel-darwin-arm64"

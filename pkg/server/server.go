@@ -4144,6 +4144,14 @@ func (s *Server) handleAdminEndpoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The reserved subdomain list and where each name comes from (#2669). Any admin may see
+	// it: unlike config-view it holds nothing sensitive, and an admin deciding whether a
+	// subdomain is claimable needs it.
+	if r.Method == http.MethodGet && r.URL.Path == "/api/admin/reserved-subdomains" {
+		s.handleAdminReservedSubdomains(w, r)
+		return
+	}
+
 	if r.Method == http.MethodGet && r.URL.Path == "/api/admin/magic-links" {
 		s.handleAdminListMagicLinks(w, r)
 		return

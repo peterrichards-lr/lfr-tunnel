@@ -2134,7 +2134,11 @@ reserved_subdomains:
   that first handshake.
 * **To change it**, edit central's config and restart central. Every edge reconnects and picks up
   the new list.
+* **To see what is in force**, open **System Settings** in the portal and find the **Reserved
+  Subdomains** card. Built-in names are grey and names your list added are in the normal text
+  colour. Built-in names your list leaves out appear struck through under a warning, because a
+  tunnel can claim them.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-10* | *Last Reviewed: 2026-12-10*

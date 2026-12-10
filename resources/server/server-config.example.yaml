@@ -254,6 +254,32 @@ dns_withdraw_grace: "1h"
 vanity_domain_hook: ""
 maintenance_trigger_path: ""
 
+# --- Reserved subdomains ---
+# Labels no tunnel or reservation may claim, usually because another service owns that
+# hostname's DNS record. The list below IS the built-in default, which also applies when the
+# key is left out. Setting it REPLACES the default, so keep these names and add yours; the
+# gateway logs a warning naming any built-in name you leave out. Each gateway reads its own
+# copy, so keep central and every edge identical.
+reserved_subdomains:
+  - www
+  - tunnel
+  - admin
+  - api
+  - mail
+  - blog
+  - git
+  - auth
+  - portal
+  - billing
+  - root
+  - assets
+  - static
+  - dev
+  - test
+  - prod
+  - status
+  - memory
+
 # --- Client distribution ---
 min_client_version: "v1.0.0"
 # How long a client below min_client_version keeps being accepted after this gateway first

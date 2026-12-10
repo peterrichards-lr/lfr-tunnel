@@ -2109,6 +2109,32 @@ To guarantee that outbound connections originating from the VPS are consistently
    ```
 
 
+### 8.9. Reserved Subdomains
+
+Some names must never become tunnels, usually because another service owns that hostname's DNS
+record. A specific record overrides the wildcard, so a tunnel holding the name would never be
+reached. `reserved_subdomains` lists them. Neither a tunnel nor a portal reservation can claim a
+name on the list, in any case.
+
+```yaml
+reserved_subdomains:
+  - www
+  - tunnel
+  # ...the rest of the built-in list, from server-config.example.yaml...
+  - memory
+  - my-other-service
+```
+
+* **Leave the key out** to use the built-in list. The example config shows that list.
+* **Setting it replaces the built-in list.** Start from the example's names and add yours. The
+  gateway logs a warning at startup naming any built-in name your list leaves out, because names
+  like `tunnel`, `portal` and `status` have real DNS records.
+* **Set it on central only.** Central sends its list to every edge when the edge connects, so the
+  list is configured in one place. An edge uses its own list (or the built-in one) only until
+  that first handshake.
+* **To change it**, edit central's config and restart central. Every edge reconnects and picks up
+  the new list.
+
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-23* | *Last Reviewed: 2026-11-23*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

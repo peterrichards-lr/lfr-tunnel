@@ -164,6 +164,16 @@ func TestRegistryCheckSubdomain(t *testing.T) {
 		t.Errorf("expected reserved subdomain check to fail, got available=%v, reason=%q", available, reason)
 	}
 
+	// #2667: memory.lfr-demo.se is a non-tunnel hostname, so neither a lease nor a
+	// reservation may claim it.
+	available, reason = reg.CheckSubdomain("memory", domains)
+	if available || !strings.Contains(reason, "reserved") {
+		t.Errorf("expected memory to be reserved, got available=%v, reason=%q", available, reason)
+	}
+	if reg.isValidSubdomain("Memory") {
+		t.Error("expected isValidSubdomain to refuse memory (any case) as reserved")
+	}
+
 	// Verify invalid characters
 	available, reason = reg.CheckSubdomain("foo_bar", domains)
 	if available || !strings.Contains(reason, "invalid characters") {

@@ -217,6 +217,14 @@ edge_shutdown_warning_minutes: 5
 ```
 
 
+### Reserved Subdomains Come From Central
+
+Configure `reserved_subdomains` on central only. Central sends its list to each edge on the
+edge's control-channel handshake, and the edge enforces it from then on. An edge's own list, or
+the built-in one, applies only until that handshake. See
+[Reserved Subdomains](setup_guide.md#89-reserved-subdomains).
+
+
 ### B. Regional Edge Gateway Configuration (`server-config.yaml`)
 
 On the stateless edge node VPS, configure connection settings pointing to the Control Plane:
@@ -598,4 +606,4 @@ If your Edge VPS or Control Plane gateway has multiple public IP addresses confi
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-10* | *Last Reviewed: 2026-11-10*
+*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*

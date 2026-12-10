@@ -222,8 +222,11 @@ func (l *TunnelLease) SetAccessControls(passcode, whitelistIPs, accessMode strin
 }
 
 var (
-	subdomainRegex     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-	reservedSubdomains = map[string]bool{
+	subdomainRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	// defaultReservedSubdomains applies when the server config has no reserved_subdomains
+	// key. A configured list REPLACES it rather than adding to it (#2667), so the operator
+	// owns the whole list; Registry.SetReservedSubdomains reports any default it leaves out.
+	defaultReservedSubdomains = map[string]bool{
 		"www":     true,
 		"tunnel":  true,
 		"admin":   true,
@@ -241,15 +244,47 @@ var (
 		"test":    true,
 		"prod":    true,
 		"status":  true,
+		// Served by a sibling project's API Gateway, not by a tunnel: its own DNS record
+		// overrides the wildcard for this one name, so a tunnel holding it could never be
+		// reached (#2667). Must be live on every gateway before that record exists.
+		"memory": true,
 	}
+	// The set in force lives on each gateway's Registry (Registry.reserved), not here: a
+	// process can hold more than one gateway in tests, and an edge's list comes from central.
 )
 
-func isValidSubdomain(sub string) bool {
+// reservedSet builds a reserved set from a configured list. A nil list (the key is absent)
+// gives the built-in default; an empty, non-nil one (`reserved_subdomains: []`) reserves
+// nothing. droppedDefaults names the defaults the list leaves out, sorted, so the caller can
+// warn: tunnel, portal and status have real DNS records, and a list that drops them lets a
+// tunnel claim a hostname it can never be reached on.
+func reservedSet(list []string) (set map[string]bool, droppedDefaults []string) {
+	if list == nil {
+		return defaultReservedSubdomains, nil
+	}
+	set = make(map[string]bool, len(list))
+	for _, name := range list {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			set[name] = true
+		}
+	}
+	for name := range defaultReservedSubdomains {
+		if !set[name] {
+			droppedDefaults = append(droppedDefaults, name)
+		}
+	}
+	sort.Strings(droppedDefaults)
+	return set, droppedDefaults
+}
+
+// isValidSubdomainIn reports whether sub is a well-formed subdomain that reserved does not
+// hold back.
+func isValidSubdomainIn(sub string, reserved map[string]bool) bool {
 	sub = strings.ToLower(sub)
 	if len(sub) < 3 || len(sub) > 63 {
 		return false
 	}
-	if reservedSubdomains[sub] {
+	if reserved[sub] {
 		return false
 	}
 	return subdomainRegex.MatchString(sub)
@@ -280,6 +315,45 @@ type Registry struct {
 	// it never existed. Without it the two are indistinguishable and both answered 502
 	// (issue #1251). Bounded by pruning on insert, same as cleanedSessions.
 	releasedHosts map[string]time.Time
+
+	// reserved is the reserved-subdomain set this gateway enforces (#2667): central's comes
+	// from its config, an edge's from central over the control channel, and both start from
+	// the built-in default. Swapped whole, never mutated, so a read needs no lock.
+	reserved atomic.Pointer[map[string]bool]
+}
+
+// SetReservedSubdomains makes list this gateway's reserved set; see reservedSet for what nil
+// and empty mean. It returns the built-in names the list leaves out, for the caller to warn.
+func (r *Registry) SetReservedSubdomains(list []string) (droppedDefaults []string) {
+	set, dropped := reservedSet(list)
+	r.reserved.Store(&set)
+	return dropped
+}
+
+// ReservedSubdomains returns the reserved set in force, sorted. Never nil, so central sends
+// an empty list to its edges as an explicit list.
+func (r *Registry) ReservedSubdomains() []string {
+	set := r.reservedNames()
+	list := make([]string, 0, len(set))
+	for name := range set {
+		list = append(list, name)
+	}
+	sort.Strings(list)
+	return list
+}
+
+// reservedNames is the set in force, falling back to the default for a Registry built
+// without NewRegistry.
+func (r *Registry) reservedNames() map[string]bool {
+	if p := r.reserved.Load(); p != nil {
+		return *p
+	}
+	return defaultReservedSubdomains
+}
+
+// isValidSubdomain checks sub against this gateway's reserved set.
+func (r *Registry) isValidSubdomain(sub string) bool {
+	return isValidSubdomainIn(sub, r.reservedNames())
 }
 
 // releasedHostTTL is how long a torn-down host keeps being treated as briefly unavailable
@@ -294,7 +368,7 @@ const cleanedSessionTTL = 10 * time.Minute
 
 // NewRegistry initializes and returns a new Registry instance.
 func NewRegistry(chiselServer *chserver.Server) *Registry {
-	return &Registry{
+	r := &Registry{
 		leases:          make(map[string]*TunnelLease),
 		sessionLeases:   make(map[string][]*TunnelLease),
 		usedPorts:       make(map[int]bool),
@@ -302,6 +376,8 @@ func NewRegistry(chiselServer *chserver.Server) *Registry {
 		cleanedSessions: make(map[string]time.Time),
 		releasedHosts:   make(map[string]time.Time),
 	}
+	r.SetReservedSubdomains(nil)
+	return r
 }
 
 // SetNodeID records which gateway this registry belongs to. Called once at startup;
@@ -452,7 +528,7 @@ func (r *Registry) Register(userID string, subdomainPrefix string, ports []PortM
 	if subdomainPrefix == "" && (len(domains) != 1 || domains[0] == "") {
 		return "", nil, fmt.Errorf("subdomain prefix cannot be empty")
 	}
-	if subdomainPrefix != "" && !isValidSubdomain(subdomainPrefix) {
+	if subdomainPrefix != "" && !r.isValidSubdomain(subdomainPrefix) {
 		return "", nil, fmt.Errorf("invalid or reserved subdomain prefix: %s", subdomainPrefix)
 	}
 	if len(ports) == 0 {
@@ -686,7 +762,7 @@ func (r *Registry) CheckSubdomainForUser(subdomainPrefix string, domains []strin
 		return false, "length must be between 3 and 63 characters"
 	}
 
-	if reservedSubdomains[subdomainPrefix] {
+	if r.reservedNames()[subdomainPrefix] {
 		return false, "reserved subdomain name"
 	}
 

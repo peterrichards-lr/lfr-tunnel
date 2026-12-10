@@ -614,7 +614,14 @@ func NewServer(cfg *config.ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("failed to initialize chisel server: %v", err)
 	}
 
+	// Reserved subdomains (#2667): central's come from this config and are pushed to every
+	// edge on its handshake; an edge's own config (or the default) only covers the time before
+	// that, so the list is configured on central alone.
 	registry := NewRegistry(chiselSrv)
+	if dropped := registry.SetReservedSubdomains(cfg.ReservedSubdomains); len(dropped) > 0 {
+		slog.Warn("[Config] reserved_subdomains leaves out names reserved by default; tunnels may now claim them",
+			"names", strings.Join(dropped, ","))
+	}
 	// An edge stamps its own identity on the leases it creates, so the portal can report
 	// which gateway is actually serving a tunnel rather than assuming the control plane
 	// (issue #1167). Central leaves it unset and keeps the "control" default.

@@ -130,7 +130,9 @@ channel, losing schedule pushes, shutdown warnings and lease kicks.
 
 #### Withdrawing an Edge Token
 
-`sudo systemctl reload lfr-tunneld` re-reads `edge_nodes` and applies it immediately. Removing a
+`sudo systemctl reload lfr-tunneld` re-reads `edge_nodes` and applies it immediately. If it answers
+"Job type reload is not applicable", the unit predates `ExecReload` and nothing was reloaded: use
+`sudo kill -HUP "$(systemctl show -p MainPID --value lfr-tunneld)"` (setup guide §8.11.7, #2681). Removing a
 node, or removing a hash from one, takes effect on the next request — no restart, and no
 interruption to any tunnel on any edge (#1309).
 
@@ -606,4 +608,4 @@ If your Edge VPS or Control Plane gateway has multiple public IP addresses confi
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

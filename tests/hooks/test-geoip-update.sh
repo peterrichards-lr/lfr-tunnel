@@ -79,6 +79,20 @@ run() {
     STUB_WORK="$WORK" \
     "$TARGET" "$@" > "$WORK/out" 2>&1
 }
+# run_raw is run with the reload command left to the caller's environment.
+run_raw() {
+    write_config
+    STUB_WORK="$WORK" STUB_DB="$WORK/geoip/country.mmdb" \
+    LFT_GEOIP_CONFIG="$WORK/etc/server-config.yaml" \
+    LFT_GEOIP_BASE_URL="file://$WORK/mirror" \
+    LFT_GEOIP_MONTHS="${MONTHS:-2026-12 2026-11}" \
+    LFT_GEOIP_OWNER="" \
+    LFT_GEOIP_MIN_BYTES=1000 \
+    LFT_GEOIP_CONFIRM_TIMEOUT=3 \
+    LFT_GEOIP_JOURNAL_CMD="$WORK/gateway journal" \
+    LFT_GEOIP_LOGGER_CMD="true" \
+    "$TARGET" "$@" > "$WORK/out" 2>&1
+}
 reloads() { [ -f "$WORK/reloads" ] && wc -l < "$WORK/reloads" | tr -d ' ' || echo 0; }
 reset() { rm -rf "$WORK/geoip" "$WORK/mirror" "$WORK/journal" "$WORK/reloads" "$WORK/gateway_mode"; }
 
@@ -117,6 +131,48 @@ if ! run update && [ "$(sha "$WORK/geoip/country.mmdb")" = "$good" ] \
     pass "a refused file is rolled back to the previous one, re-signalled, and the run fails"
 else fail "refused file: rc ok? reloads=$(reloads) $(cat "$WORK/out")"; fi
 unset MONTHS; rm -f "$WORK/gateway_mode"
+
+# 4b. The reload itself fails -- what happened on central, whose unit had no ExecReload (#2681).
+# The gateway never hears about the file, so it must be rolled back and the run must fail.
+reset; release 2026-12 "december"; run update
+good=$(sha "$WORK/geoip/country.mmdb")
+MONTHS="2027-01"; release 2027-01 "january"
+if ! LFT_GEOIP_RELOAD_CMD="false" run_raw update && [ "$(sha "$WORK/geoip/country.mmdb")" = "$good" ]; then
+    pass "a reload that fails rolls back to the previous file and fails the run"
+else fail "failed reload: $(cat "$WORK/out")"; fi
+unset MONTHS
+
+# 4c. The DEFAULT reload path: no override, so the script must find the gateway's main PID through
+# systemctl and SIGHUP it directly -- never `systemctl reload`, which needs ExecReload (#2681). The
+# fake systemctl answers only `show -p MainPID`; anything else (a `reload`) fails, as on central.
+# The stand-in gateway traps HUP and writes the [Geo] line the real one does.
+reset; release 2026-12 "december"
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakegw" <<'GW'
+#!/usr/bin/env bash
+on_hup() {
+    d=$( (sha256sum "$STUB_DB" 2>/dev/null || shasum -a 256 "$STUB_DB") | cut -d' ' -f1)
+    echo "INFO [Geo] Country database file changed on disk; now serving it. sha256=$d" >> "$STUB_WORK/journal"
+}
+trap on_hup HUP
+while :; do sleep 0.1; done
+GW
+chmod +x "$WORK/fakegw"
+STUB_WORK="$WORK" STUB_DB="$WORK/geoip/country.mmdb" "$WORK/fakegw" &
+GW_PID=$!
+cat > "$WORK/fakebin/systemctl" <<SYSTEMCTL
+#!/usr/bin/env bash
+if [ "\$1 \$2 \$3" = "show -p MainPID" ]; then echo $GW_PID; exit 0; fi
+echo "Job type reload is not applicable" >&2
+exit 1
+SYSTEMCTL
+chmod +x "$WORK/fakebin/systemctl"
+sleep 0.3
+if PATH="$WORK/fakebin:$PATH" run_raw update && [ -f "$WORK/geoip/country.mmdb.sha256" ] \
+   && grep -q "sha256=$(sha "$WORK/geoip/country.mmdb")" "$WORK/journal"; then
+    pass "the default reload signals the gateway's main PID directly, with no ExecReload needed"
+else fail "default reload: $(cat "$WORK/out")"; fi
+kill "$GW_PID" 2>/dev/null; wait "$GW_PID" 2>/dev/null
 
 # 5. This month not published yet: falls back to last month.
 reset; release 2026-11 "november"

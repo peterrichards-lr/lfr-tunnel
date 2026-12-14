@@ -1780,6 +1780,20 @@ you are told to read in §8.11.7. **Migrate the line rather than duplicating it.
 sudo systemctl reload lfr-tunneld
 ```
 
+> [!WARNING]
+> **"Job type reload is not applicable for unit lfr-tunneld.service" means your unit file predates
+> `ExecReload`, and nothing was reloaded** (#2681). The repo's `resources/server/lfr-tunneld.service`
+> has carried `ExecReload=/bin/kill -HUP $MAINPID` for some time, but `deploy` never updates unit
+> files, so a box provisioned earlier keeps the old one. This was true of central until 2026-12-14.
+> Signal the main process instead, which works with either unit:
+>
+> ```bash
+> sudo kill -HUP "$(systemctl show -p MainPID --value lfr-tunneld)"
+> ```
+>
+> Or update the unit once (install the repo's file, then `sudo systemctl daemon-reload`; no restart
+> needed), after which `systemctl reload` works.
+
 `SIGHUP` re-reads `country_db_path`, its `geolite2_db_path` alias, and `country_db_provider`, and
 applies them to the running process — the old database is closed, the new one is opened, and the
 panel's attribution follows the file that is actually open. **No tunnel is dropped.** That is the
@@ -1912,7 +1926,8 @@ What an install does, in order, and why:
    the gateway memory-maps the file, so rewriting its bytes would change lookups mid-flight. The
    rename leaves the daemon's mapping of the old inode valid until it reopens.
 4. **Records the digest** in `country.mmdb.sha256`, and in the journal (`-t lfr-geoip-update`).
-5. **Reloads the gateway (`systemctl reload`, i.e. SIGHUP), with no restart.** The gateway sees the same path holding
+5. **Sends the gateway SIGHUP, with no restart.** It signals the main PID directly rather than
+   using `systemctl reload`, so it works on a unit without `ExecReload` (#2681). The gateway sees the same path holding
    different bytes and switches lookups to the new file. It keeps the week's counts and in-memory
    user sets, so a user counted earlier in the week is not counted twice.
 6. **Waits for the gateway's own confirmation**, a `[Geo]` line naming the new `sha256=`. If the
@@ -1951,7 +1966,7 @@ The first run replaces whatever file is there with the current Country Lite. A C
 **MaxMind and IP2Location are not automated here.** MaxMind publish `geoipupdate` for their own
 databases; IP2Location is a plain download behind an account. Do it by hand: stage the new file
 beside the live one, `mv` it over the live path (never write in place), then
-`sudo systemctl reload lfr-tunneld` (§8.11.7). The gateway picks the new bytes up as above, and its
+reload the gateway as in §8.11.7, using the `kill -HUP` form if your unit has no `ExecReload`. The gateway picks the new bytes up as above, and its
 `[Geo]` line with the new `sha256=` is your confirmation. A gateway older than #2679 ignores the
 signal for an unchanged path and needs `systemctl restart lfr-tunneld` instead.
 

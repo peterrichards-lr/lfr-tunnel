@@ -3,6 +3,7 @@
 package osutil
 
 import (
+	"context"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,5 +43,16 @@ func TestHiddenCommandCreatesNoWindow(t *testing.T) {
 		if strings.HasPrefix(kv, DetachedChildEnv+"=") {
 			t.Error("HiddenCommand must not mark its child as a detached client")
 		}
+	}
+}
+
+// #2674: the context-bound variant must hide the window too -- it is what lifecycle hooks use.
+func TestHiddenCommandContextCreatesNoWindow(t *testing.T) {
+	cmd := HiddenCommandContext(context.Background(), "cmd.exe", "/c", "echo")
+	if cmd.SysProcAttr == nil || cmd.SysProcAttr.CreationFlags&CreateNoWindow == 0 {
+		t.Fatal("HiddenCommandContext must set CREATE_NO_WINDOW")
+	}
+	if cmd.Cancel == nil {
+		t.Error("HiddenCommandContext is not bound to its context: a hook could not be killed on its deadline")
 	}
 }

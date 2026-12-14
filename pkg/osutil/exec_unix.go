@@ -3,6 +3,7 @@
 package osutil
 
 import (
+	"context"
 	"os/exec"
 )
 
@@ -14,4 +15,9 @@ func BackgroundCommand(name string, arg ...string) *exec.Cmd {
 // HiddenCommand creates an exec.Cmd. Only Windows has a console window to hide.
 func HiddenCommand(name string, arg ...string) *exec.Cmd {
 	return exec.Command(name, arg...)
+}
+
+// HiddenCommandContext creates an exec.Cmd bound to ctx. Only Windows has a console window to hide.
+func HiddenCommandContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, name, arg...)
 }

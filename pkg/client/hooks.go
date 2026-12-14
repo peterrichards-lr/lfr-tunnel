@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lfr-tunnel/pkg/config"
+	"lfr-tunnel/pkg/osutil"
 )
 
 // Lifecycle event names. Each is both a YAML key under `hooks:` in the client config
@@ -53,12 +54,7 @@ func ExecuteHook(event string, hookCmd string, env map[string]string) error {
 
 	slog.Info(fmt.Sprintf("[Client Hook] Executing %s hook: %s...", event, hookCmd))
 
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/c", hookCmd)
-	} else {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", hookCmd)
-	}
+	cmd := hookCommand(ctx, hookCmd)
 	cmd.WaitDelay = hookWaitDelay
 
 	// Inherit system environment variables and append LFT_* context
@@ -80,6 +76,16 @@ func ExecuteHook(event string, hookCmd string, env map[string]string) error {
 
 	slog.Info(fmt.Sprintf("[Client Hook] Successfully completed %s hook.", event))
 	return nil
+}
+
+// hookCommand builds the process for one hook. On Windows it runs without a console window
+// (#2674): a background client has no console, so a plain `cmd.exe /c` opened a window of its own
+// for every hook, and a failover runs four or five of them.
+func hookCommand(ctx context.Context, hookCmd string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return osutil.HiddenCommandContext(ctx, "cmd.exe", "/c", hookCmd)
+	}
+	return exec.CommandContext(ctx, "/bin/sh", "-c", hookCmd)
 }
 
 // hookCommandFor returns the command configured for event, or "" when that event has no

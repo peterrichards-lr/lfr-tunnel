@@ -57,9 +57,9 @@ func ldmTokenAdviceFor(prefix, goos string) []string {
 
 func ldmCredentialStoreName(goos string) string {
 	switch goos {
-	case "windows":
+	case goosWindows:
 		return "Windows Credential Manager"
-	case "darwin":
+	case goosDarwin:
 		return "the macOS Keychain"
 	default:
 		return "the Secret Service keyring"
@@ -71,9 +71,9 @@ func ldmCredentialStoreName(goos string) string {
 // target is the service name; the other two key on service and account.
 func ldmCredentialStoreRemoval(goos string) string {
 	switch goos {
-	case "windows":
+	case goosWindows:
 		return "cmdkey /delete:" + ldmKeyringService
-	case "darwin":
+	case goosDarwin:
 		return fmt.Sprintf("security delete-generic-password -s %s -a %s", ldmKeyringService, ldmKeyringAccount)
 	default:
 		return fmt.Sprintf("secret-tool clear service %s username %s", ldmKeyringService, ldmKeyringAccount)

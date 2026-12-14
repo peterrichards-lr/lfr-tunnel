@@ -1,0 +1,13 @@
+[Unit]
+Description=Monthly geo-IP country database refresh (#2679)
+
+[Timer]
+# The first Monday of the month, just after the ISO week rolls over: DB-IP publishes early in the
+# month, and a swap at the week boundary costs nothing even on a gateway that must reopen.
+OnCalendar=Mon *-*-01..07 00:15:00 UTC
+RandomizedDelaySec=10min
+# A box that was off at the scheduled time runs it at the next boot instead of skipping a month.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

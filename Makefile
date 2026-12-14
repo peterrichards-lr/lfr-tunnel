@@ -314,6 +314,7 @@ test-hooks:
 	@./tests/hooks/test-go-guard.sh
 	@./tests/hooks/test-shell-portability.sh
 	@./tests/hooks/test-drain-and-wait.sh
+	@./tests/hooks/test-geoip-update.sh
 	@./tests/hooks/test-check-staged-prettier.sh
 	@./tests/hooks/test-hook-shim.sh
 	@./tests/hooks/test-build-keeps-tracked-files.sh

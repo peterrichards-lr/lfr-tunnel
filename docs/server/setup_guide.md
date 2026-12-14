@@ -1789,7 +1789,13 @@ finally downloaded the file (#1964).
 
 So switching vendor is: edit two lines, reload, look at the panel.
 
-Four things worth knowing before you rely on it:
+Five things worth knowing before you rely on it:
+
+- **A new file at the same path is picked up too (#2679).** The gateway hashes the file on every
+  reload. The same path with different bytes switches lookups to the new file and keeps the week's
+  counts; identical bytes (a `touch`, a re-download of the same release) are a no-op. This is what
+  the monthly refresh in §8.11.9 relies on. Before #2679 an unchanged path was always a no-op, and a
+  refreshed file needed a restart.
 
 - **A failed reload keeps the database that is already open.** A path with no file at it, an
   unreadable file, an undeclared or misspelled `country_db_provider` — each is logged and
@@ -1878,40 +1884,76 @@ in place shows as missing until you restart.
 
 #### 8.11.9. Keeping it current
 
-**There is no auto-update mechanism in this repo.** No timer fetches a new database, nothing warns
-that the file is old, and a stale database degrades silently — addresses reassigned since the file
-was built resolve to the previous holder's country or to nothing at all, and the panel looks
-exactly as healthy either way.
+A stale database degrades silently: addresses reassigned since the file was built resolve to the
+previous holder's country or to nothing, and the panel looks exactly as healthy either way. All
+three vendors publish roughly monthly, and for MaxMind refreshing is a **licence obligation**: the
+GeoLite EULA's §6.3 destruction-within-30-days clause (§8.11.4) is not met by leaving an old file
+in place.
 
-Refreshing is therefore an operator job, and for MaxMind it is a **licence obligation**: the
-GeoLite EULA's §6.3 destruction-within-30-days clause (§8.11.4) is not satisfied by leaving last
-year's file in place. All three vendors publish roughly monthly.
+**For DB-IP, central refreshes and checks the file itself (#2679).** Two systemd timers run
+`/usr/local/bin/lfr-geoip-update.sh`:
 
-The gateway **memory-maps** the database at startup and holds that mapping for the life of the
-process, which dictates how a refresh has to be done:
+| Timer | When | What it does |
+|---|---|---|
+| `lfr-geoip-update.timer` | first Monday of each month, ~00:15 UTC | downloads that month's DB-IP **Country Lite** (falling back to last month's if it isn't out yet) and installs it **only if its SHA-256 differs** from the one installed |
+| `lfr-geoip-verify.timer` | daily, ~03:30 UTC | re-hashes the live file against the digest recorded at install; on a mismatch, reinstalls the current release |
+
+They act only when the gateway config sets `country_db_path` **and** `country_db_provider: dbip`.
+On any other configuration they log why and do nothing. That matters: every vendor's licence
+demands a different visible credit (#1964), and DB-IP data under a MaxMind declaration would
+credit the wrong vendor.
+
+What an install does, in order, and why:
+
+1. **Refuses a bad download.** It must be valid gzip and more than 1 MB; anything smaller is an
+   error page or a truncated transfer.
+2. **Keeps the current file** as `country.mmdb.prev` (and its digest).
+3. **Writes the new file beside the live one and renames it into place.** It never writes in place:
+   the gateway memory-maps the file, so rewriting its bytes would change lookups mid-flight. The
+   rename leaves the daemon's mapping of the old inode valid until it reopens.
+4. **Records the digest** in `country.mmdb.sha256`, and in the journal (`-t lfr-geoip-update`).
+5. **Reloads the gateway (`systemctl reload`, i.e. SIGHUP), with no restart.** The gateway sees the same path holding
+   different bytes and switches lookups to the new file. It keeps the week's counts and in-memory
+   user sets, so a user counted earlier in the week is not counted twice.
+6. **Waits for the gateway's own confirmation**, a `[Geo]` line naming the new `sha256=`. If the
+   gateway refuses the file, or doesn't answer within 60 s, it restores `.prev`, signals again,
+   and fails the unit.
+
+A failed run shows in `systemctl --failed`. To watch or force a run:
 
 ```bash
-# 1. Download and verify the new file, then stage it alongside the live one.
-sudo install -o lfr-tunnel -g lfr-tunnel -m 640 country-new.mmdb /etc/lfr-tunneld/geoip/country.mmdb.new
-
-# 2. Atomic rename. The running daemon keeps its mapping of the OLD inode, which stays valid.
-sudo mv /etc/lfr-tunneld/geoip/country.mmdb.new /etc/lfr-tunneld/geoip/country.mmdb
-
-# 3. Restart to pick up the new file, and confirm it opened.
-sudo systemctl restart lfr-tunneld
-sudo journalctl -u lfr-tunneld -b | grep '\[Geo\]'
+systemctl list-timers 'lfr-geoip-*'
+sudo journalctl -t lfr-geoip-update --since -40d          # every install, no-change and verify
+sudo journalctl -u lfr-tunneld | grep '\[Geo\]'          # what the gateway opened, with its sha256
+sudo systemctl start lfr-geoip-update.service            # fetch now
+sudo /usr/local/bin/lfr-geoip-update.sh update --force   # reinstall even if unchanged
 ```
 
-**Never overwrite the file in place** (`cp` onto the live path, or a downloader writing straight to
-it) while the daemon is running: the mapping is of the file's contents, so rewriting those bytes
-underneath a live process changes what lookups read mid-flight. Write-then-rename, as above.
+**What the digest check does not do.** It catches a file that was damaged or changed by hand. It
+cannot catch someone with root who rewrites both the file and `country.mmdb.sha256`. For that
+case, the install-time journal entries are the harder record to rewrite. DB-IP publishes no
+signature for the free files, so there is nothing vendor-signed to check against.
 
-If you automate this on a timer, keep the download, the verification and the restart in one script
-so a failed fetch cannot leave a half-written file in the live path. MaxMind publish `geoipupdate`
-for their own databases; DB-IP and IP2Location are plain HTTPS downloads. Either way, step 3 and
-its log check are what turns the automation from "it ran" into "it worked" — a refresh that
-silently left the daemon on the old mapping is the exact failure this section exists to make
-visible.
+New central provisioning installs the timers (§4, `setup-central-vps.sh`). **On a box provisioned
+before #2679**, install them once:
+
+```bash
+scp resources/server/lfr-geoip-* <user>@<central>:~
+ssh <user>@<central> 'sudo install -o root -g root -m 700 ~/lfr-geoip-update.sh /usr/local/bin/ \
+  && sudo install -o root -g root -m 644 ~/lfr-geoip-*.service ~/lfr-geoip-*.timer /etc/systemd/system/ \
+  && sudo systemctl daemon-reload && sudo systemctl enable --now lfr-geoip-update.timer lfr-geoip-verify.timer \
+  && sudo systemctl start lfr-geoip-update.service'
+```
+
+The first run replaces whatever file is there with the current Country Lite. A City edition (see
+§8.11.3) is replaced too.
+
+**MaxMind and IP2Location are not automated here.** MaxMind publish `geoipupdate` for their own
+databases; IP2Location is a plain download behind an account. Do it by hand: stage the new file
+beside the live one, `mv` it over the live path (never write in place), then
+`sudo systemctl reload lfr-tunneld` (§8.11.7). The gateway picks the new bytes up as above, and its
+`[Geo]` line with the new `sha256=` is your confirmation. A gateway older than #2679 ignores the
+signal for an unchanged path and needs `systemctl restart lfr-tunneld` instead.
 
 ### 8.12. Tunnel Keepalive and the Client Reconnect Window
 
@@ -2141,4 +2183,4 @@ reserved_subdomains:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-10* | *Last Reviewed: 2026-12-10*
+*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*

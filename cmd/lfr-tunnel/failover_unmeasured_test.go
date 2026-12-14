@@ -82,19 +82,36 @@ func TestFailoverWithNoProbeAnswerUsesTheLastMeasurement(t *testing.T) {
 	}
 }
 
-func TestFailoverWithNoProbeAnswerAndNoMeasurementIsDeterministic(t *testing.T) {
+func TestFailoverWithNoProbeAnswerAndNoMeasurementUsesTheDiscoveryHost(t *testing.T) {
 	apac, in, sa := unprobeableGateway(t), unprobeableGateway(t), unprobeableGateway(t)
 	regions := map[string]string{"sa": sa.URL, "in": in.URL, "apac": apac.URL}
+	names := map[string]string{sa.URL: "sa", in.URL: "in", apac.URL: "apac"}
 
 	for i := 0; i < 12; i++ {
 		discovery := []string{sa.URL, in.URL, apac.URL}[i%3]
 		cfg := failoverWithNoAnswers(t, regions, discovery, nil)
-		if cfg.Region == "" {
-			t.Fatalf("run %d: registered on %s with an empty region name", i, cfg.ServerURL)
+		if cfg.ServerURL != discovery || cfg.Region != names[discovery] {
+			t.Fatalf("run %d: registered on %q (%s); want the discovery host %s, named %q",
+				i, cfg.Region, cfg.ServerURL, discovery, names[discovery])
 		}
-		if cfg.Region != "apac" || cfg.ServerURL != apac.URL {
-			t.Fatalf("run %d: registered on %q (%s); want the first by name, the same every time", i, cfg.Region, cfg.ServerURL)
-		}
+	}
+}
+
+// The shape the edge E2E caught: the discovery host -- a working gateway that just served the
+// region list -- is not in that list, and the list names only a host that cannot be reached.
+// Preferring the list left a drained client with nowhere to go; the host that answered must win.
+func TestFailoverWithNoProbeAnswerPrefersTheHostThatServedTheList(t *testing.T) {
+	working := unprobeableGateway(t)
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	cfg := failoverWithNoAnswers(t, map[string]string{"eu": deadURL, "central": deadURL}, working.URL, nil)
+	if cfg.ServerURL != working.URL {
+		t.Fatalf("registered on %s; want the discovery host %s that served the region list", cfg.ServerURL, working.URL)
+	}
+	if cfg.Region != "" {
+		t.Errorf("region %q: the discovery host is not an advertised region, so no region name applies", cfg.Region)
 	}
 }
 
@@ -123,25 +140,28 @@ func TestRegionDiscoveryURLIsDeterministic(t *testing.T) {
 	}
 }
 
-func TestUnmeasuredFallbackRegion(t *testing.T) {
+func TestUnmeasuredFallback(t *testing.T) {
 	regions := map[string]string{"apac": "https://apac.example", "sa": "https://sa.example", "edge-sa": "https://sa.example"}
 	for _, tc := range []struct {
-		name    string
-		ranking []string
-		want    string
+		name               string
+		ranking            []string
+		discovery          string
+		wantName, wantHost string
 	}{
-		{"ranking skips a region no longer offered", []string{"eu", "sa", "apac"}, "sa"},
-		{"no ranking: first by name, aliases collapsed", nil, "apac"},
-		{"ranking names nothing on offer", []string{"eu", "us"}, "apac"},
+		{"ranking first, skipping a region no longer offered", []string{"eu", "sa", "apac"}, "https://apac.example", "sa", "https://sa.example"},
+		{"no ranking: the discovery host, named by its shortest alias", nil, "https://sa.example", "sa", "https://sa.example"},
+		{"no ranking: a discovery host outside the list keeps no name", nil, "https://us.example", "", "https://us.example"},
+		{"no ranking, no discovery: first by name, aliases collapsed", nil, "", "apac", "https://apac.example"},
+		{"ranking names nothing on offer: falls through to discovery", []string{"eu", "us"}, "https://sa.example", "sa", "https://sa.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, why := unmeasuredFallbackRegion(regions, tc.ranking)
-			if got != tc.want || why == "" {
-				t.Errorf("unmeasuredFallbackRegion = %q (%q); want %q with a reason", got, why, tc.want)
+			name, host, why := unmeasuredFallback(regions, tc.ranking, tc.discovery)
+			if name != tc.wantName || host != tc.wantHost || why == "" {
+				t.Errorf("unmeasuredFallback = (%q, %q, %q); want (%q, %q) with a reason", name, host, why, tc.wantName, tc.wantHost)
 			}
 		})
 	}
-	if got, _ := unmeasuredFallbackRegion(map[string]string{}, nil); got != "" {
-		t.Errorf("no regions: got %q, want \"\"", got)
+	if _, host, _ := unmeasuredFallback(map[string]string{}, nil, ""); host != "" {
+		t.Errorf("nothing to choose from: got %q, want \"\"", host)
 	}
 }

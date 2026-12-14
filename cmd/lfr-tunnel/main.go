@@ -1077,7 +1077,12 @@ func main() {
 					if keepRegion {
 						slog.Info(fmt.Sprintf("[Client] Session re-established on region '%s' (%s)", cfg.Region, cfg.ServerURL))
 					} else {
-						slog.Info(fmt.Sprintf("[Client] Successfully failed over to region '%s' (%s)", cfg.Region, cfg.ServerURL))
+						if cfg.Region != "" {
+							slog.Info(fmt.Sprintf("[Client] Successfully failed over to region '%s' (%s)", cfg.Region, cfg.ServerURL))
+						} else {
+							// Not '' (#2677): name the gateway when it is not an advertised region.
+							slog.Info(fmt.Sprintf("[Client] Successfully failed over to %s, which is not an advertised region", cfg.ServerURL))
+						}
 					}
 					engine.LogEvent("info", "failover", map[string]any{
 						logFieldFrom:     failedRegion,
@@ -1706,31 +1711,65 @@ func electWithoutAQuickAnswer(cfg *config.ClientConfig) {
 		slog.Info(fmt.Sprintf("[Client] The slower probe elected '%s' -> %s.", best, cfg.ServerURL))
 		return
 	}
-	name, why := unmeasuredFallbackRegion(cfg.Regions, lastProbeRanking.get())
-	if name == "" {
+	// cfg.ServerURL is still the discovery host the region list was just fetched from -- a host
+	// that answered seconds ago, and the one the code before #2677 registered with implicitly.
+	name, target, why := unmeasuredFallback(cfg.Regions, lastProbeRanking.get(), cfg.ServerURL)
+	if target == "" {
 		return
 	}
 	cfg.Region = name
-	cfg.ServerURL = cfg.Regions[name]
-	slog.Info(fmt.Sprintf("[Client] No region answered the latency probe. Registering with '%s' (%s) without a measurement: %s.",
-		name, cfg.ServerURL, why))
+	cfg.ServerURL = target
+	slog.Info(fmt.Sprintf("[Client] No region answered the latency probe. Registering with %s without a measurement: %s.",
+		gatewayLabel(name, target), why))
 }
 
-// unmeasuredFallbackRegion picks a region when nothing can be measured: the fastest still
-// available in this session's last successful measurement, otherwise the first by name. Either way
-// the same input gives the same answer, which map iteration never did (#2677).
-func unmeasuredFallbackRegion(regions map[string]string, ranking []string) (name, why string) {
+// unmeasuredFallback picks where to register when nothing can be measured (#2677), in order:
+//
+//  1. the fastest region still offered in this session's last successful measurement;
+//  2. the discovery host, which answered the region-list fetch moments ago. An E2E caught the
+//     cost of skipping it: an edge advertised the control plane under a name that did not
+//     resolve, and preferring the list over the host that served it left a drained client with
+//     nowhere to go;
+//  3. the first region by name, only when there is no discovery host at all.
+//
+// The same input always gives the same answer, which map iteration never did. name is "" when the
+// chosen host is not among the advertised regions.
+func unmeasuredFallback(regions map[string]string, ranking []string, discovery string) (name, target, why string) {
 	for _, n := range ranking {
 		if u, ok := regions[n]; ok && u != "" {
-			return n, "the fastest still available when this session last measured"
+			return n, u, "the fastest still available when this session last measured"
 		}
+	}
+	if discovery != "" {
+		return regionNameFor(regions, discovery), discovery, "the gateway that just served the region list"
 	}
 	for _, n := range sortedRegionNames(dedupeRegionsByHost(regions)) {
 		if regions[n] != "" {
-			return n, "the first by name, as this session has no earlier measurement"
+			return n, regions[n], "the first by name, as there is no earlier measurement and no discovery host"
 		}
 	}
-	return "", ""
+	return "", "", ""
+}
+
+// regionNameFor returns the shortest-then-first-by-name region advertised at target's host, or "".
+func regionNameFor(regions map[string]string, target string) string {
+	host := gatewayHostKey(target)
+	best := ""
+	for _, n := range sortedRegionNames(regions) {
+		if gatewayHostKey(regions[n]) == host && (best == "" || len(n) < len(best)) {
+			best = n
+		}
+	}
+	return best
+}
+
+// gatewayLabel names a gateway for a log line: 'region' (url), or just the url when the host is not
+// an advertised region -- never the ” that #2677 was reported with.
+func gatewayLabel(region, url string) string {
+	if region == "" {
+		return url
+	}
+	return fmt.Sprintf("'%s' (%s)", region, url)
 }
 
 // regionDiscoveryURL picks a host to fetch the region list from during failover, in

@@ -780,6 +780,11 @@ const TokenSourceDefaultFile = "token file"
 // `lfr-tunnel login` does replace (#2342).
 const TokenSourceLDMFile = "LDM credentials file"
 
+// TokenSourceClientTokenEnv is the TokenSource of a token read from LFT_CLIENT_TOKEN. Named
+// because `ldm share` hands its token over in exactly that variable, and the client tells that
+// case apart to say where the token really came from (#2671).
+const TokenSourceClientTokenEnv = "LFT_CLIENT_TOKEN environment variable"
+
 // defaultQuotaThrottlePercent is the share of the allowance at which the soft stage starts.
 // 80% leaves a fifth of the allowance to be consumed at the throttled rate, which is enough
 // for a user to notice and ask before anything is terminated.
@@ -1562,7 +1567,7 @@ func LoadClientConfig(path string) (*ClientConfig, error) {
 
 	if val := os.Getenv("LFT_CLIENT_TOKEN"); val != "" {
 		cfg.AuthToken = val
-		cfg.TokenSource = "LFT_CLIENT_TOKEN environment variable"
+		cfg.TokenSource = TokenSourceClientTokenEnv
 	} else if val := os.Getenv("LFT_TOKEN"); val != "" {
 		cfg.AuthToken = val
 		cfg.TokenSource = "LFT_TOKEN environment variable"

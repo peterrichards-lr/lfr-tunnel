@@ -1969,7 +1969,10 @@ func tokenExpiryWarning(cfg *config.ClientConfig, resp *client.RegisterResponse,
 			expiresIn(remaining), expires.Local().Format("2006-01-02 15:04 MST")),
 		fmt.Sprintf("[Warning] The token was read from: %s", tokenSourceOrNone(cfg.TokenSource)),
 	}
-	if loginReplacesToken(cfg.TokenSource) {
+	if client.TokenPassedByLDM(cfg) {
+		// LDM set the variable, not the user, and LDM's saved copy is what outranks login (#2671).
+		lines = append(lines, client.LDMTokenAdvice("[Warning]")...)
+	} else if loginReplacesToken(cfg.TokenSource) {
 		lines = append(lines,
 			"[Warning] Replace it before then:",
 			fmt.Sprintf("         👉 %s", loginCommand),
@@ -2034,7 +2037,10 @@ func unauthorizedFailure(cfg *config.ClientConfig, err error, portalURL string) 
 		"[Client] The gateway did not accept this access token. It may have expired or been revoked, or the account may not be active.",
 		fmt.Sprintf("[Client] The token was read from: %s", tokenSourceOrNone(cfg.TokenSource)),
 	}
-	if loginReplacesToken(cfg.TokenSource) {
+	if client.TokenPassedByLDM(cfg) {
+		// LDM set the variable, not the user, and LDM's saved copy is what outranks login (#2671).
+		advice = append(advice, client.LDMTokenAdvice("[Client]")...)
+	} else if loginReplacesToken(cfg.TokenSource) {
 		advice = append(advice,
 			"[Client] Sign in again to replace it:",
 			fmt.Sprintf("         👉 %s", loginCommand),

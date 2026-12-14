@@ -3,6 +3,7 @@
 package osutil
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"syscall"
@@ -40,6 +41,16 @@ func BackgroundCommand(name string, arg ...string) *exec.Cmd {
 // `clip` -- would otherwise flash a new window open.
 func HiddenCommand(name string, arg ...string) *exec.Cmd {
 	cmd := exec.Command(name, arg...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: CreateNoWindow}
+	return cmd
+}
+
+// HiddenCommandContext is HiddenCommand bound to ctx, for a console program that must be killed on
+// a deadline: the client's lifecycle hooks (#2674). A background client has no console, so each
+// `cmd.exe /c <hook>` it started opened a window of its own -- four or five flashing open on every
+// failover.
+func HiddenCommandContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, arg...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: CreateNoWindow}
 	return cmd
 }

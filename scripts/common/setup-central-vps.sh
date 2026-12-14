@@ -177,6 +177,14 @@ rm -f /tmp/gateway-watchdog-central.service
 
 scp $SSH_KEY_ARG scripts/common/gateway-watchdog.timer $SSH_USER@$VPS_IP:/home/$SSH_USER/
 
+# 7b. Geo-IP database refresh and integrity check (#2679). Installed unconditionally: the script
+#     reads country_db_path/country_db_provider from the gateway config on every run and does
+#     nothing unless geographic distribution is configured with a DB-IP file, so enabling the
+#     feature later needs no second provisioning step.
+scp $SSH_KEY_ARG resources/server/lfr-geoip-update.sh resources/server/lfr-geoip-update.service \
+    resources/server/lfr-geoip-update.timer resources/server/lfr-geoip-verify.service \
+    resources/server/lfr-geoip-verify.timer $SSH_USER@$VPS_IP:/home/$SSH_USER/
+
 # 8. Remotely execute setup and service configuration
 echo "=> Registering services and securing files on VPS..."
 # Deliberate mixed heredoc (#1366): local values such as $SSH_USER are interpolated
@@ -299,6 +307,12 @@ EOF
   sudo mv /home/$SSH_USER/gateway-watchdog.timer /etc/systemd/system/gateway-watchdog.timer
   sudo chown root:root /etc/systemd/system/gateway-watchdog.service /etc/systemd/system/gateway-watchdog.timer
 
+  # Geo-IP refresh (#2679)
+  sudo install -o root -g root -m 700 /home/$SSH_USER/lfr-geoip-update.sh /usr/local/bin/lfr-geoip-update.sh
+  sudo install -o root -g root -m 644 /home/$SSH_USER/lfr-geoip-update.service /home/$SSH_USER/lfr-geoip-update.timer \
+      /home/$SSH_USER/lfr-geoip-verify.service /home/$SSH_USER/lfr-geoip-verify.timer /etc/systemd/system/
+  rm -f /home/$SSH_USER/lfr-geoip-update.sh /home/$SSH_USER/lfr-geoip-*.service /home/$SSH_USER/lfr-geoip-*.timer
+
   # Reload services
   sudo systemctl daemon-reload
 
@@ -313,6 +327,8 @@ EOF
 
   sudo systemctl enable --now gateway-watchdog.timer
   sudo systemctl start gateway-watchdog.service
+
+  sudo systemctl enable --now lfr-geoip-update.timer lfr-geoip-verify.timer
 
   # Local security hardening (UFW, Fail2ban, Auto Upgrades)
   echo "=> Configuring UFW local firewall rules..."

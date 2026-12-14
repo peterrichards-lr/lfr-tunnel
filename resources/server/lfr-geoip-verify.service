@@ -1,0 +1,9 @@
+[Unit]
+Description=Verify the geo-IP country database against its recorded SHA-256 (#2679)
+After=lfr-tunneld.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lfr-geoip-update.sh verify
+User=root
+Group=root

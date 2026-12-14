@@ -71,6 +71,10 @@ type geoDiagnosis struct {
 	Reason geoReason
 	Path   string
 	Detail string
+	// SHA256 is the digest of the database file that was opened, set only when one was
+	// (#2679). It is how a SIGHUP tells a refreshed file at the same path from an unchanged one,
+	// and it is logged so the journal records exactly which bytes are being served.
+	SHA256 string
 }
 
 // newGeoAggregator builds the anonymous geographic aggregator, or returns nil plus the
@@ -146,11 +150,18 @@ func newGeoAggregator(path, declaredProvider string, bothPathsSet bool, database
 	// panel renders the "choose a vendor" state and no rows, because every supported vendor's
 	// licence obliges a DIFFERENT visible credit and guessing is a licence breach rather than a
 	// cosmetic error (#1964). What moved is WHERE that is decided, not WHETHER.
+	digest, herr := geo.FileSHA256(path)
+	if herr != nil {
+		// Opened but not hashable is odd, not fatal: the feature works, a later refresh of the
+		// same path just cannot be told from no change and needs a restart to be picked up.
+		slog.Warn("[Geo] Could not hash the country database; a refresh at the same path will "+
+			"not be detected on reload", "path", path, "error", herr)
+	}
 	slog.Info("[Geo] Anonymous geographic distribution enabled",
-		"path", path, "provider", string(declared), "threshold", geo.DefaultThreshold)
+		"path", path, "provider", string(declared), "sha256", digest, "threshold", geo.DefaultThreshold)
 	// Path is retained on the success diagnosis too, so System Settings can show the operator
 	// which file is actually open. It is admin-only, like the rest of this struct.
-	return geo.New(resolver, geoStore{database: database}, geo.Options{}), geoDiagnosis{Path: path}
+	return geo.New(resolver, geoStore{database: database}, geo.Options{}), geoDiagnosis{Path: path, SHA256: digest}
 }
 
 // observeGeoLocation records one registration against its country.
@@ -295,14 +306,25 @@ func (s *Server) applyGeoDatabase(want geoSource, bothPathsSet bool) error {
 	s.geoMu.RLock()
 	current := s.geoSource
 	open := s.geo != nil
+	openDigest := s.geoDiagnosis.SHA256
 	s.geoMu.RUnlock()
+
+	// The same path holding DIFFERENT bytes is a refreshed database (#2679): the monthly refresh
+	// renames a new file over the live one and signals. Before this it was indistinguishable from
+	// "no change" and needed a restart -- which on central drops every attached tunnel.
+	if open && openDigest != "" && current.Path == want.Path && want.Path != "" {
+		if digest, err := geo.FileSHA256(want.Path); err == nil && digest != openDigest {
+			return s.refreshGeoDatabaseFile(want, openDigest, digest)
+		}
+	}
+
 	if current == want {
 		// The unchanged case has to be a real no-op, not a cheap reopen. SIGHUP is the edge
 		// token withdrawal signal too (#1309), so this path runs whenever an operator revokes
 		// a credential -- and closing the aggregator would flush and discard the current
 		// period's in-memory user sets as a side effect of an unrelated edit.
 		slog.Info("[Geo] Reloaded country database config: no change; the open file was left alone.",
-			"path", want.Path, "country_db_provider", want.Provider)
+			"path", want.Path, "country_db_provider", want.Provider, "sha256", openDigest)
 		return nil
 	}
 
@@ -373,6 +395,57 @@ func (s *Server) applyGeoDatabase(want geoSource, bothPathsSet bool) error {
 		slog.Info("[Geo] Reload did not enable anonymous geographic distribution; nothing was "+
 			"serving before either.", "path", want.Path, "reason", string(diagnosis.Reason))
 	}
+	return nil
+}
+
+// refreshGeoDatabaseFile serves lookups from a new file at the same path, keeping the period
+// (#2679).
+//
+// Only the resolver is replaced. The aggregator -- the period, its in-memory user sets, the store
+// -- is the one already serving, so a user counted earlier this week is not counted again, which a
+// rebuild (the path-change route below) cannot promise. A file that will not open leaves the old
+// mapping serving: the refresh script renamed the new file into place, so the daemon's handle on
+// the previous inode is still valid, and the script reads this warning and restores its backup.
+func (s *Server) refreshGeoDatabaseFile(want geoSource, oldDigest, newDigest string) error {
+	inForce, _ := geoProviderInForce(s.db, want.Provider)
+	declared, perr := geo.ParseProvider(inForce)
+	if perr != nil && inForce != "" {
+		// Same stance as newGeoAggregator: the file still opens, and the panel withholds rows and
+		// credit until the vendor is corrected.
+		slog.Warn("[Geo] The vendor in force is not one this build knows; the refreshed file is "+
+			"served but the panel credits no one until it is corrected.",
+			"country_db_provider", inForce, "error", perr)
+	}
+	resolver, err := geo.OpenResolver(want.Path, declared)
+	if err != nil {
+		slog.Warn("[Geo] The country database file changed but the new file could not be opened; "+
+			"still serving the previous one.",
+			"path", want.Path, "sha256", newDigest, "serving_sha256", oldDigest, "error", err)
+		return fmt.Errorf("keeping the geo-IP database already in force: the changed file at %s "+
+			"did not open: %w", want.Path, err)
+	}
+
+	s.geoMu.Lock()
+	if s.geo == nil {
+		// Turned off between the read above and now. Nothing to refresh into.
+		s.geoMu.Unlock()
+		if cerr := resolver.Close(); cerr != nil {
+			slog.Warn("[Geo] Failed to close a refreshed country database that was not needed", "error", cerr)
+		}
+		return nil
+	}
+	previous := s.geo.SwapResolver(resolver)
+	s.geoDiagnosis.SHA256 = newDigest
+	s.geoSource = want
+	s.geoMu.Unlock()
+
+	if previous != nil {
+		if cerr := previous.Close(); cerr != nil {
+			slog.Warn("[Geo] Failed to close the country database file being replaced", "error", cerr)
+		}
+	}
+	slog.Info("[Geo] Country database file changed on disk; now serving it. This period's counts were kept.",
+		"path", want.Path, "provider", string(declared), "sha256", newDigest, "previous_sha256", oldDigest)
 	return nil
 }
 

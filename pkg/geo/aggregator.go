@@ -53,6 +53,10 @@ type userKey [sha256.Size]byte
 // A nil *Aggregator is valid and does nothing. That is how "no geo-IP database
 // configured" is represented, so no call site needs a branch for it.
 type Aggregator struct {
+	// resMu guards resolver, which SwapResolver replaces while the process runs (#2679). A
+	// lookup holds the read lock for its whole duration, so a swapped-out resolver is never
+	// closed under a lookup that is still using it.
+	resMu     sync.RWMutex
 	resolver  Resolver
 	store     Store
 	threshold int
@@ -131,7 +135,9 @@ func (a *Aggregator) Observe(userID string, ip netip.Addr) {
 	if a == nil || userID == "" || !ip.IsValid() {
 		return
 	}
+	a.resMu.RLock()
 	country, ok := a.resolver.Country(ip)
+	a.resMu.RUnlock()
 	if !ok {
 		// Private ranges, CGNAT and addresses missing from the database. Counting them
 		// under a catch-all bucket would quietly turn "we could not tell" into a
@@ -178,10 +184,34 @@ func (a *Aggregator) Flush() error {
 // is not a gap: with no database there is no data on screen and so nothing to attribute,
 // and the panel keys the credit off availability rather than off this value.
 func (a *Aggregator) Provider() Provider {
-	if a == nil || a.resolver == nil {
+	if a == nil {
+		return ProviderUnknown
+	}
+	a.resMu.RLock()
+	defer a.resMu.RUnlock()
+	if a.resolver == nil {
 		return ProviderUnknown
 	}
 	return a.resolver.Provider()
+}
+
+// SwapResolver replaces the database lookups are made against, and returns the one it replaced
+// for the caller to close (#2679).
+//
+// This is how a refreshed database file is picked up WITHOUT discarding the period: the period,
+// its in-memory user sets and the store are untouched, so a user already counted this week is not
+// counted again. Rebuilding the Aggregator instead -- what a path change does -- loses exactly
+// that. By the time this returns no lookup can still be using the old resolver, so closing it is
+// safe. A nil resolver is refused and leaves the current one in place.
+func (a *Aggregator) SwapResolver(r Resolver) Resolver {
+	if a == nil || r == nil {
+		return nil
+	}
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
+	old := a.resolver
+	a.resolver = r
+	return old
 }
 
 // Close flushes a final time and releases the database handle.
@@ -190,6 +220,8 @@ func (a *Aggregator) Close() error {
 		return nil
 	}
 	err := a.Flush()
+	a.resMu.Lock()
+	defer a.resMu.Unlock()
 	if cerr := a.resolver.Close(); err == nil {
 		err = cerr
 	}

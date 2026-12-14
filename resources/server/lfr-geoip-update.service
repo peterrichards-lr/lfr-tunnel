@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the anonymous geo-IP country database (DB-IP Country Lite, #2679)
+After=network-online.target lfr-tunneld.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lfr-geoip-update.sh update
+User=root
+Group=root

@@ -33,8 +33,6 @@ OWNER="${LFT_GEOIP_OWNER-lfr-tunnel}"
 # A Country Lite file is ~10 MB. Anything far smaller is an error page or a truncated download.
 MIN_BYTES="${LFT_GEOIP_MIN_BYTES:-1000000}"
 CONFIRM_TIMEOUT="${LFT_GEOIP_CONFIRM_TIMEOUT:-60}"
-# The unit's own ExecReload (kill -HUP $MAINPID), the same command the setup guide uses.
-RELOAD_CMD="${LFT_GEOIP_RELOAD_CMD:-systemctl reload lfr-tunneld}"
 LOGGER_CMD="${LFT_GEOIP_LOGGER_CMD:-logger -t lfr-geoip-update}"
 DB=""
 SUM=""
@@ -48,6 +46,25 @@ trap '[ -n "$TMP" ] && rm -f "$TMP" "${TMP}.gz"' EXIT
 log() {
     echo "$*" >&2
     $LOGGER_CMD -- "$*" 2>/dev/null || true
+}
+
+# reload_gateway sends the gateway SIGHUP, which re-reads the country database (#1998, #2679).
+#
+# Straight to the main PID, not `systemctl reload`: that needs ExecReload in the unit, and a gateway
+# provisioned before the unit gained one -- central, as found on the first production run (#2681) --
+# answers "Job type reload is not applicable" and never sees the signal.
+reload_gateway() {
+    if [ -n "${LFT_GEOIP_RELOAD_CMD:-}" ]; then
+        $LFT_GEOIP_RELOAD_CMD
+        return
+    fi
+    local pid
+    pid=$(systemctl show -p MainPID --value lfr-tunneld 2>/dev/null || true)
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then
+        log "ERROR: lfr-tunneld is not running (no main PID); it cannot be told to reload."
+        return 1
+    fi
+    kill -HUP "$pid"
 }
 
 # gateway_log prints the gateway's log since the epoch second $1.
@@ -115,7 +132,7 @@ fetch() {
 reload_and_confirm() {
     local want=$1 since out waited=0
     since=$(date -u +%s)
-    $RELOAD_CMD || return 1
+    reload_gateway || return 1
     while [ "$waited" -lt "$CONFIRM_TIMEOUT" ]; do
         out=$(gateway_log "$since" 2>/dev/null || true)
         if echo "$out" | grep -F "sha256=${want}" | grep -q "could not be opened"; then
@@ -152,7 +169,7 @@ install_file() {
     if [ -f "$PREV" ]; then
         mv -f "$PREV" "$DB"
         if [ -f "${PREV}.sha256" ]; then mv -f "${PREV}.sha256" "$SUM"; else rm -f "$SUM"; fi
-        $RELOAD_CMD || true
+        reload_gateway || true
     else
         rm -f "$DB" "$SUM"
     fi

@@ -1653,6 +1653,86 @@ func excludeFailedRegion(cfg *config.ClientConfig, primaryRegions map[string]str
 	}
 }
 
+// regionProbeTimeout bounds one latency probe. slowRegionProbeTimeout is the second, more patient
+// probe a failover runs when nothing answered the first: a client on a struggling network -- the
+// case behind #2677, 1.7s to its nearest edge -- times out every 1.5s probe while every gateway is
+// fine. Variables so tests need not wait.
+var (
+	regionProbeTimeout     = 1500 * time.Millisecond
+	slowRegionProbeTimeout = 5 * time.Second
+)
+
+// probeRanking remembers the most recent successful measurement in this session, fastest first.
+type probeRanking struct {
+	mu    sync.Mutex
+	names []string
+}
+
+var lastProbeRanking = &probeRanking{}
+
+func (r *probeRanking) record(rtts map[string]time.Duration) {
+	names := make([]string, 0, len(rtts))
+	for name := range rtts {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if rtts[names[i]] != rtts[names[j]] {
+			return rtts[names[i]] < rtts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	r.mu.Lock()
+	r.names = names
+	r.mu.Unlock()
+}
+
+func (r *probeRanking) get() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.names...)
+}
+
+// electWithoutAQuickAnswer chooses a region for a failover whose latency probe heard nothing
+// (#2677). It probes once more, more patiently; if that hears nothing either, it falls back on a
+// fixed order rather than on whichever host map iteration produced, and says so.
+func electWithoutAQuickAnswer(cfg *config.ClientConfig) {
+	slog.Info(fmt.Sprintf("[Client] No region answered the latency probe within %s. Probing again, allowing %s...",
+		regionProbeTimeout, slowRegionProbeTimeout))
+	rtts, unreachable := probeRegionLatenciesWithin(cfg.Regions, slowRegionProbeTimeout)
+	reportProbeResults(rtts, unreachable)
+	if best := fastestRegion(rtts); best != "" {
+		cfg.Region = best
+		cfg.ServerURL = cfg.Regions[best]
+		slog.Info(fmt.Sprintf("[Client] The slower probe elected '%s' -> %s.", best, cfg.ServerURL))
+		return
+	}
+	name, why := unmeasuredFallbackRegion(cfg.Regions, lastProbeRanking.get())
+	if name == "" {
+		return
+	}
+	cfg.Region = name
+	cfg.ServerURL = cfg.Regions[name]
+	slog.Info(fmt.Sprintf("[Client] No region answered the latency probe. Registering with '%s' (%s) without a measurement: %s.",
+		name, cfg.ServerURL, why))
+}
+
+// unmeasuredFallbackRegion picks a region when nothing can be measured: the fastest still
+// available in this session's last successful measurement, otherwise the first by name. Either way
+// the same input gives the same answer, which map iteration never did (#2677).
+func unmeasuredFallbackRegion(regions map[string]string, ranking []string) (name, why string) {
+	for _, n := range ranking {
+		if u, ok := regions[n]; ok && u != "" {
+			return n, "the fastest still available when this session last measured"
+		}
+	}
+	for _, n := range sortedRegionNames(dedupeRegionsByHost(regions)) {
+		if regions[n] != "" {
+			return n, "the first by name, as this session has no earlier measurement"
+		}
+	}
+	return "", ""
+}
+
 // regionDiscoveryURL picks a host to fetch the region list from during failover, in
 // preference order: the central control plane, then any gateway other than the one that
 // just failed. Returns "" when no better host than the current one is known.
@@ -1668,14 +1748,26 @@ func regionDiscoveryURL(cfg *config.ClientConfig, primaryRegions map[string]stri
 			return u
 		}
 	}
+	// Sorted, not map order (#2677): Go randomises map iteration, so the same failure picked a
+	// different host each time and no two runs could be compared.
 	for _, regions := range []map[string]string{cfg.Regions, primaryRegions} {
-		for _, u := range regions {
-			if u != "" && gatewayHostKey(u) != failedHost {
+		for _, name := range sortedRegionNames(regions) {
+			if u := regions[name]; u != "" && gatewayHostKey(u) != failedHost {
 				return u
 			}
 		}
 	}
 	return ""
+}
+
+// sortedRegionNames returns the names in regions in a stable order.
+func sortedRegionNames(regions map[string]string) []string {
+	names := make([]string, 0, len(regions))
+	for name := range regions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // reregisterAcrossRegions re-elects a region and registers on it, moving on to the
@@ -1688,6 +1780,12 @@ func reregisterAcrossRegions(cfg *config.ClientConfig, portMappings []client.Por
 	for attempt := 1; attempt <= maxFailoverAttempts; attempt++ {
 		cfg.Region = ""
 		resolveServerURL(cfg, false)
+		if cfg.Region == "" && len(cfg.Regions) > 0 {
+			// Nothing answered the probe, and resolveServerURL left cfg.ServerURL as the
+			// discovery host excludeFailedRegion chose -- so the registration below went to
+			// whichever gateway that happened to be, logged as region '' (#2677).
+			electWithoutAQuickAnswer(cfg)
+		}
 		if cfg.ServerURL == "" {
 			return nil, false, false
 		}
@@ -3115,12 +3213,18 @@ func dedupeRegionsByHost(regions map[string]string) map[string]string {
 //
 // Deliberately NOT a package-level var: a shared instance is exactly what went wrong.
 func newProbeTransport() *http.Transport {
+	return newProbeTransportWithin(regionProbeTimeout)
+}
+
+// newProbeTransportWithin is newProbeTransport with the handshake bounded by timeout, for the
+// slower second probe a failover runs when the first one heard nothing (#2677).
+func newProbeTransportWithin(timeout time.Duration) *http.Transport {
 	return &http.Transport{
 		DisableKeepAlives: true,
 		// Sized for one probe round: a handful of concurrent hosts, none reused.
 		MaxIdleConns:        0,
 		IdleConnTimeout:     time.Second,
-		TLSHandshakeTimeout: 1500 * time.Millisecond,
+		TLSHandshakeTimeout: timeout,
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			// Not shared with any other transport, so resumption cannot favour a host
@@ -3144,6 +3248,21 @@ func probeFastestRegion(regions map[string]string) (string, []string) {
 // dedicated transport, #1166's per-host dedupe and #1165's carry-a-session check separately,
 // and each of those was a real defect found in production.
 func probeRegionLatencies(regions map[string]string) (map[string]time.Duration, []string) {
+	return probeRegionLatenciesWithin(regions, regionProbeTimeout)
+}
+
+// probeRegionLatenciesWithin is probeRegionLatencies with each probe bounded by timeout. Every
+// measurement that got an answer is remembered as this session's ranking (#2677), so a later
+// failover that hears nothing at all can still fall back on something measured.
+func probeRegionLatenciesWithin(regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
+	rtts, unreachable := measureRegionLatencies(regions, timeout)
+	if len(rtts) > 0 {
+		lastProbeRanking.record(rtts)
+	}
+	return rtts, unreachable
+}
+
+func measureRegionLatencies(regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
 	// One probe per gateway, not per name. The gateway advertises each region twice
 	// ('in' and 'edge-in' are the same host), so probing by name doubled the health
 	// requests and ranked a host against itself on RTT noise (issue #1166).
@@ -3156,7 +3275,7 @@ func probeRegionLatencies(regions map[string]string) (map[string]time.Duration, 
 	ch := make(chan probeResult, len(regions))
 	// Named to leave the imported client package reachable inside the probe goroutine.
 	probeClient := &http.Client{
-		Timeout: 1500 * time.Millisecond,
+		Timeout: timeout,
 		// Its OWN transport, never http.DefaultTransport (#1947).
 		//
 		// This is the whole defect. A zero Transport means DefaultTransport, which is
@@ -3176,7 +3295,7 @@ func probeRegionLatencies(regions map[string]string) (map[string]time.Duration, 
 		// DisableKeepAlives makes each probe open and close its own connection, so the
 		// comparison is between equals. It costs a handshake per probe per start, which is
 		// the price of the measurement meaning anything.
-		Transport: newProbeTransport(),
+		Transport: newProbeTransportWithin(timeout),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

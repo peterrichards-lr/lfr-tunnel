@@ -23,7 +23,7 @@ import (
 // test sees only the token source it sets up and never the developer's own.
 func isolateClientTokenEnvironment(t *testing.T) string {
 	t.Helper()
-	for _, k := range []string{"LFT_CLIENT_TOKEN", "LFT_TOKEN", "LFT_TOKEN_FILE"} {
+	for _, k := range []string{"LFT_CLIENT_TOKEN", "LFT_TOKEN", "LFT_TOKEN_FILE", "LFR_TUNNEL_TOKEN"} {
 		t.Setenv(k, "")
 	}
 	home := t.TempDir()

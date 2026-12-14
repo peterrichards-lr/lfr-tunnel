@@ -213,9 +213,12 @@ func RunLogin(serverURL string) error {
 	if check != loginTokenVerified {
 		fmt.Printf("\n⚠️  Token saved to ~/.lfr-tunnel/token, but not verified: %s.\n"+
 			"   It will be checked when you next connect.\n", reason)
-		return nil
+	} else {
+		fmt.Println("\n✅ Successfully authenticated! Your token has been saved securely to ~/.lfr-tunnel/token")
 	}
-	fmt.Println("\n✅ Successfully authenticated! Your token has been saved securely to ~/.lfr-tunnel/token")
+	// Saved is not the same as used (#2671): an environment variable or config.yaml outranks the
+	// file, and login reporting success into that was how an SE spent a morning on a 401.
+	printLoginTokenPrecedence(token, home)
 	return nil
 }
 

@@ -85,6 +85,19 @@ Two Liferay-oriented options simply have nothing to act on and can be ignored:
   which is a Liferay concern. Most microservices do not care.
 - **Workspace auto-discovery** does not run at all once you have named a port.
 
+## Extra protection for an app you do not trust
+
+The gateway's firewall checks every request's URL, query string, User-Agent and cookies for common
+attack patterns, on every tunnel. It does **not** check request **bodies** unless you ask it to
+(#2688): those rules match keywords in free text, so they also refuse ordinary content such as
+"select a size from the menu" or a semicolon-separated import.
+
+If you are exposing something fragile — a prototype with no input validation of its own — switch
+it on for that tunnel: **Portal → your reservation → Access Control → "Scan request bodies for
+attacks"** (#2691). It takes effect immediately, on whichever gateway serves the tunnel. Treat it as
+a backstop, not a defence: it reads only the first 8 KB of a body and skips file uploads. Limiting
+**who** can reach the tunnel, with a passcode or an IP allow-list, protects far more.
+
 ## Caveats worth knowing before you rely on this
 
 - **Your service must speak HTTP.** The tunnel proxies HTTP and WebSocket traffic. A raw TCP
@@ -100,4 +113,4 @@ Two Liferay-oriented options simply have nothing to act on and can be ignored:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-09-09* | *Last Reviewed: 2026-09-09*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

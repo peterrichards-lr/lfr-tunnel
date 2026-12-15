@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"lfr-tunnel/pkg/db"
+
 	chserver "github.com/jpillora/chisel/server"
 )
 
@@ -154,6 +156,35 @@ func (r *Registry) SetAccessControlsForHost(fullHost, passcode, whitelistIPs, ac
 	return true
 }
 
+// ApplyAccessControlsForHost applies a reservation's whole policy -- including the WAF body opt-in
+// (#2691) -- to one lease, in one step. Production uses this form; the string setters remain for
+// the callers that only ever dealt in the three access fields.
+func (r *Registry) ApplyAccessControlsForHost(fullHost string, ac accessControls) bool {
+	r.RLock()
+	defer r.RUnlock()
+	lease, ok := r.leases[fullHost]
+	if !ok {
+		return false
+	}
+	lease.applyAccessControls(ac)
+	return true
+}
+
+// ApplyAccessControlsForSubdomain is ApplyAccessControlsForHost for every live lease of a
+// subdomain: a portal edit, on central and, via the control channel, on an edge.
+func (r *Registry) ApplyAccessControlsForSubdomain(subdomainPrefix string, ac accessControls) int {
+	r.RLock()
+	defer r.RUnlock()
+	updated := 0
+	for _, lease := range r.leases {
+		if lease.SubdomainPrefix == subdomainPrefix {
+			lease.applyAccessControls(ac)
+			updated++
+		}
+	}
+	return updated
+}
+
 // SetAccessControlsForSubdomain applies access-control rules to every live lease for a
 // subdomain, so a portal edit takes effect immediately rather than on the client's next
 // reconnect (#1329). Returns how many leases were updated, which lets a caller log whether the
@@ -225,6 +256,17 @@ func (l *TunnelLease) SetAccessControls(passcode, whitelistIPs, accessMode strin
 	l.passcode = passcode
 	l.whitelistIPs = whitelistIPs
 	l.accessMode = accessMode
+}
+
+// applyAccessControls sets the whole policy under one lock, so a request never sees the new
+// access rules paired with the old body opt-in or the other way round.
+func (l *TunnelLease) applyAccessControls(ac accessControls) {
+	l.accessMu.Lock()
+	defer l.accessMu.Unlock()
+	l.passcode = ac.Passcode
+	l.whitelistIPs = ac.WhitelistIPs
+	l.accessMode = ac.AccessMode
+	l.scanRequestBodies = ac.ScanRequestBodies
 }
 
 // ScansRequestBodies reports whether this tunnel opted in to the WAF's request-body rules (#2688).
@@ -1110,7 +1152,7 @@ func (l *TunnelLease) GetActiveVisitorIPs(timeout time.Duration) []string {
 // its own database, the other is told by central -- but apply them identically. Keeping the
 // host construction in one place matters because it has to match Register's own, or the rules
 // land on nothing and the tunnel is served unprotected.
-func applyAccessControlsToLeases(r *Registry, subdomainPrefix string, domains []string, accessByDomain map[string][3]string) {
+func applyAccessControlsToLeases(r *Registry, subdomainPrefix string, domains []string, accessByDomain map[string]accessControls) {
 	if r == nil || len(accessByDomain) == 0 {
 		return
 	}
@@ -1123,24 +1165,45 @@ func applyAccessControlsToLeases(r *Registry, subdomainPrefix string, domains []
 		if subdomainPrefix != "" {
 			fullHost = subdomainPrefix + "." + d
 		}
-		if !r.SetAccessControlsForHost(fullHost, ac[0], ac[1], ac[2]) {
+		if !r.ApplyAccessControlsForHost(fullHost, ac) {
 			slog.Info(fmt.Sprintf("[Server] Access controls for %s matched no live lease", fullHost))
 		}
+	}
+}
+
+// accessControls is the per-tunnel policy a lease enforces, as stored on its reservation. It
+// replaced a positional [3]string (passcode, whitelist, mode) when #2691 added a boolean that the
+// tuple could not carry; named fields also stop a call site indexing the wrong slot.
+type accessControls struct {
+	Passcode     string
+	WhitelistIPs string
+	AccessMode   string
+	// ScanRequestBodies opts the tunnel in to the WAF's request-body rules (#2691).
+	ScanRequestBodies bool
+}
+
+// accessControlsOf reads a reservation's stored policy.
+func accessControlsOf(res *db.SubdomainReservation) accessControls {
+	return accessControls{
+		Passcode:          res.Passcode,
+		WhitelistIPs:      res.WhitelistIPs,
+		AccessMode:        res.AccessMode,
+		ScanRequestBodies: res.ScanRequestBodies,
 	}
 }
 
 // reservationAccessControls reads the stored rules for a reservation, so a caller applying them
 // to live leases uses exactly what the database now holds rather than what the request asked
 // for -- the two differ whenever the service normalises or rejects part of the input.
-func (s *Server) reservationAccessControls(subdomain, domain string) ([3]string, bool) {
+func (s *Server) reservationAccessControls(subdomain, domain string) (accessControls, bool) {
 	if s.db == nil {
-		return [3]string{}, false
+		return accessControls{}, false
 	}
 	res, err := s.db.GetSubdomainReservationByName(subdomain, domain)
 	if err != nil || res == nil {
-		return [3]string{}, false
+		return accessControls{}, false
 	}
-	return [3]string{res.Passcode, res.WhitelistIPs, res.AccessMode}, true
+	return accessControlsOf(res), true
 }
 
 // sessionTokenSuffix renders the last few characters of a session token, enough to correlate two

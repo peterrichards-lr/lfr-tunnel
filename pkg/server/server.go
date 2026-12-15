@@ -2291,9 +2291,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var acMode, acWhitelist, acPasscode string
 	if len(activeDomains) > 0 {
 		if stored, ok := s.reservationAccessControls(req.SubdomainPrefix, activeDomains[0]); ok {
-			acPasscode = MaskPasscode(stored[0])
-			acWhitelist = stored[1]
-			acMode = stored[2]
+			acPasscode = MaskPasscode(stored.Passcode)
+			acWhitelist = stored.WhitelistIPs
+			acMode = stored.AccessMode
 		}
 	}
 
@@ -6891,6 +6891,9 @@ func (s *Server) handleEdgeRegisterProxy(w http.ResponseWriter, r *http.Request,
 			Passcode     string `json:"passcode"`
 			WhitelistIPs string `json:"whitelist_ips"`
 			AccessMode   string `json:"access_mode"`
+			// The WAF body opt-in (#2691). An older control plane omits it, which decodes as
+			// false -- the default, so a mixed fleet errs towards not scanning.
+			ScanRequestBodies bool `json:"scan_request_bodies"`
 		} `json:"access_controls"`
 		// PolicyConsent is this user's consent standing, computed by the control plane
 		// (#1707). Relayed to the client unchanged.
@@ -6922,9 +6925,14 @@ func (s *Server) handleEdgeRegisterProxy(w http.ResponseWriter, r *http.Request,
 	s.registry.SetLaunchContextForSession(sessionToken, req.LaunchFlags, req.LaunchOverrides)
 
 	// Enforcement on an edge depends entirely on this: it has no database to fall back on.
-	edgeAccess := make(map[string][3]string, len(valResp.AccessControls))
+	edgeAccess := make(map[string]accessControls, len(valResp.AccessControls))
 	for d, ac := range valResp.AccessControls {
-		edgeAccess[d] = [3]string{ac.Passcode, ac.WhitelistIPs, ac.AccessMode}
+		edgeAccess[d] = accessControls{
+			Passcode:          ac.Passcode,
+			WhitelistIPs:      ac.WhitelistIPs,
+			AccessMode:        ac.AccessMode,
+			ScanRequestBodies: ac.ScanRequestBodies,
+		}
 	}
 	applyAccessControlsToLeases(s.registry, valResp.SubdomainPrefix, activeDomains, edgeAccess)
 
@@ -6955,9 +6963,9 @@ func (s *Server) handleEdgeRegisterProxy(w http.ResponseWriter, r *http.Request,
 	var acMode, acWhitelist, acPasscode string
 	if len(activeDomains) > 0 {
 		if ac, ok := edgeAccess[activeDomains[0]]; ok {
-			acPasscode = MaskPasscode(ac[0])
-			acWhitelist = ac[1]
-			acMode = ac[2]
+			acPasscode = MaskPasscode(ac.Passcode)
+			acWhitelist = ac.WhitelistIPs
+			acMode = ac.AccessMode
 		}
 	}
 
@@ -7223,12 +7231,13 @@ func (s *Server) handleEdgeRegister(w http.ResponseWriter, r *http.Request) {
 
 	// access_controls is keyed by domain, because a reservation is keyed on (subdomain, domain)
 	// and the same subdomain can carry different rules on each.
-	accessControls := make(map[string]map[string]string, len(edgeAccessByDomain))
+	accessPayload := make(map[string]map[string]any, len(edgeAccessByDomain))
 	for d, ac := range edgeAccessByDomain {
-		accessControls[d] = map[string]string{
-			"passcode":      ac[0],
-			"whitelist_ips": ac[1],
-			"access_mode":   ac[2],
+		accessPayload[d] = map[string]any{
+			"passcode":            ac.Passcode,
+			"whitelist_ips":       ac.WhitelistIPs,
+			"access_mode":         ac.AccessMode,
+			"scan_request_bodies": ac.ScanRequestBodies,
 		}
 	}
 
@@ -7251,7 +7260,7 @@ func (s *Server) handleEdgeRegister(w http.ResponseWriter, r *http.Request) {
 		"rate_limit":       effectiveLimit,
 		"quota_state":      quotaStateForEdge,
 		"quota_rate_limit": quotaRate,
-		"access_controls":  accessControls,
+		"access_controls":  accessPayload,
 		// Forwarded so the edge can hand it to the client verbatim (#1707). An edge holds
 		// no database, so being told is the only way a client registering there can learn
 		// its own consent deadline. An older control plane omits it, which decodes as nil

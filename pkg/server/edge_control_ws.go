@@ -109,18 +109,22 @@ type ControlMessage struct {
 	// database, so being told is the only way an edit reaches it -- otherwise turning a
 	// passcode on would leave every edge serving the tunnel unprotected until the client
 	// reconnected (#1367).
-	Passcode         string            `json:"passcode,omitempty"`
-	WhitelistIPs     string            `json:"whitelist_ips,omitempty"`
-	AccessMode       string            `json:"access_mode,omitempty"`
-	Reason           string            `json:"reason,omitempty"`
-	Duration         int               `json:"duration,omitempty"`
-	UserID           string            `json:"user_id,omitempty"`
-	Subdomain        string            `json:"subdomain,omitempty"`
-	FullHost         string            `json:"full_host,omitempty"`
-	TargetURL        string            `json:"target_url,omitempty"`
-	SecondsRemaining int               `json:"seconds_remaining,omitempty"`
-	ShutdownAt       int64             `json:"shutdown_at,omitempty"`
-	Headers          map[string]string `json:"headers,omitempty"`
+	Passcode     string `json:"passcode,omitempty"`
+	WhitelistIPs string `json:"whitelist_ips,omitempty"`
+	AccessMode   string `json:"access_mode,omitempty"`
+	// ScanRequestBodies is the WAF body opt-in (#2691). omitempty drops false, which is safe only
+	// because the edge REPLACES the whole policy on every access_control_update rather than
+	// merging: an absent field is applied as false, so switching the opt-in off does reach it.
+	ScanRequestBodies bool              `json:"scan_request_bodies,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	Duration          int               `json:"duration,omitempty"`
+	UserID            string            `json:"user_id,omitempty"`
+	Subdomain         string            `json:"subdomain,omitempty"`
+	FullHost          string            `json:"full_host,omitempty"`
+	TargetURL         string            `json:"target_url,omitempty"`
+	SecondsRemaining  int               `json:"seconds_remaining,omitempty"`
+	ShutdownAt        int64             `json:"shutdown_at,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
 	// HeaderSet and HeaderRemove carry a portal header edit on lease_headers_patch (#2530): the
 	// change, not the result, because central does not hold an edge lease's header values.
 	HeaderSet    map[string]string `json:"header_set,omitempty"`
@@ -593,13 +597,14 @@ func (s *Server) handleEdgeControlWS(w http.ResponseWriter, r *http.Request) {
 // Empty values are meaningful here -- clearing a passcode is an edit like any other -- so the
 // message carries the subdomain in a field that is always sent, and the edge applies whatever
 // it is given rather than merging.
-func (s *Server) BroadcastAccessControlUpdate(subdomain, passcode, whitelistIPs, accessMode string) {
+func (s *Server) BroadcastAccessControlUpdate(subdomain string, ac accessControls) {
 	msg := ControlMessage{
-		Type:         "access_control_update",
-		Subdomain:    subdomain,
-		Passcode:     passcode,
-		WhitelistIPs: whitelistIPs,
-		AccessMode:   accessMode,
+		Type:              "access_control_update",
+		Subdomain:         subdomain,
+		Passcode:          ac.Passcode,
+		WhitelistIPs:      ac.WhitelistIPs,
+		AccessMode:        ac.AccessMode,
+		ScanRequestBodies: ac.ScanRequestBodies,
 	}
 
 	payload, err := json.Marshal(msg)
@@ -1310,7 +1315,12 @@ func (s *Server) runEdgeControlChannel() {
 				}
 				s.remoteRoutesMu.Unlock()
 			case "access_control_update":
-				updated := s.registry.SetAccessControlsForSubdomain(msg.Subdomain, msg.Passcode, msg.WhitelistIPs, msg.AccessMode)
+				updated := s.registry.ApplyAccessControlsForSubdomain(msg.Subdomain, accessControls{
+					Passcode:          msg.Passcode,
+					WhitelistIPs:      msg.WhitelistIPs,
+					AccessMode:        msg.AccessMode,
+					ScanRequestBodies: msg.ScanRequestBodies,
+				})
 				slog.Info(fmt.Sprintf("[Edge Control] Access control for %s applied to %d lease(s)", msg.Subdomain, updated))
 			case "blacklist_update":
 				switch msg.Action {

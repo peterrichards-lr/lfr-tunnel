@@ -52,6 +52,7 @@ func (db *DB) initSchema() error {
 		passcode TEXT DEFAULT '',
 		whitelist_ips TEXT DEFAULT '',
 		access_mode TEXT DEFAULT 'or',
+		scan_request_bodies INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -561,4 +562,7 @@ var migrations = []migration{
 	// Whether the session's sign-in carried the account's names from its identity provider, so
 	// they are shown read-only for it (#2515). Session-scoped like auth_provider (migration 44).
 	{46, "ALTER TABLE portal_sessions ADD COLUMN names_from_provider INTEGER NOT NULL DEFAULT 0"},
+	// Per-tunnel opt-in to the WAF's request-body rules (#2691), off by default because those
+	// rules refuse ordinary content (#2688).
+	{47, "ALTER TABLE subdomain_reservations ADD COLUMN scan_request_bodies INTEGER NOT NULL DEFAULT 0"},
 }

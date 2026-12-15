@@ -1662,6 +1662,7 @@ func (s *Server) handleAdminListSubdomains(w http.ResponseWriter, r *http.Reques
 		Passcode           string     `json:"passcode"`
 		WhitelistIPs       string     `json:"whitelist_ips"`
 		AccessMode         string     `json:"access_mode"`
+		ScanRequestBodies  bool       `json:"scan_request_bodies"`
 		CreatedAt          time.Time  `json:"created_at"`
 		UpdatedAt          time.Time  `json:"updated_at"`
 	}
@@ -1683,6 +1684,7 @@ func (s *Server) handleAdminListSubdomains(w http.ResponseWriter, r *http.Reques
 			Passcode:           MaskPasscode(res.Passcode),
 			WhitelistIPs:       res.WhitelistIPs,
 			AccessMode:         res.AccessMode,
+			ScanRequestBodies:  res.ScanRequestBodies,
 			CreatedAt:          res.CreatedAt,
 			UpdatedAt:          res.UpdatedAt,
 		})
@@ -2042,6 +2044,10 @@ type updateAccessControlRequest struct {
 	Passcode     string `json:"passcode"`
 	WhitelistIPs string `json:"whitelist_ips"`
 	AccessMode   string `json:"access_mode"`
+	// ScanRequestBodies is a pointer so an absent field means "leave it as it is" (#2691). The
+	// client Inspector and the V1 portal post only the three fields above; with a plain bool,
+	// every save from either would silently switch a tunnel's opt-in back off.
+	ScanRequestBodies *bool `json:"scan_request_bodies,omitempty"`
 }
 
 // handleUpdateReservationAccessControl dynamically updates passcode and whitelist settings on the gateway.
@@ -2079,7 +2085,7 @@ func (s *Server) handleUpdateReservationAccessControl(w http.ResponseWriter, r *
 		return
 	}
 
-	if err := s.portalService.UpdateReservationAccessControl(user, req.Subdomain, req.Domain, req.AccessMode, req.Passcode, req.WhitelistIPs, s.clientIP(r)); err != nil {
+	if err := s.portalService.UpdateReservationAccessControl(user, req.Subdomain, req.Domain, req.AccessMode, req.Passcode, req.WhitelistIPs, req.ScanRequestBodies, s.clientIP(r)); err != nil {
 		if err == ErrNotFound {
 			http.Error(w, `{"error":"Reservation not found"}`, http.StatusNotFound)
 			return
@@ -2099,12 +2105,13 @@ func (s *Server) handleUpdateReservationAccessControl(w http.ResponseWriter, r *
 	// The stored passcode is what VerifyPasscode compares against, so it is forwarded exactly
 	// as registration already forwards it; this adds no new exposure.
 	stored, _ := s.reservationAccessControls(req.Subdomain, req.Domain)
-	updated := s.registry.SetAccessControlsForSubdomain(req.Subdomain, stored[0], stored[1], stored[2])
-	s.BroadcastAccessControlUpdate(req.Subdomain, stored[0], stored[1], stored[2])
+	updated := s.registry.ApplyAccessControlsForSubdomain(req.Subdomain, stored)
+	s.BroadcastAccessControlUpdate(req.Subdomain, stored)
 	slog.Info(fmt.Sprintf("[Portal] Access control for %s.%s applied to %d local lease(s) and broadcast to edges",
 		req.Subdomain, req.Domain, updated))
 
-	s.writeAudit(user.Email, "reservation.access_control_updated", "subdomain", fmt.Sprintf("%s.%s", req.Subdomain, req.Domain), fmt.Sprintf("AccessMode: %s", req.AccessMode), r)
+	s.writeAudit(user.Email, "reservation.access_control_updated", "subdomain", fmt.Sprintf("%s.%s", req.Subdomain, req.Domain),
+		fmt.Sprintf("AccessMode: %s, ScanRequestBodies: %t", req.AccessMode, stored.ScanRequestBodies), r)
 	respondJSON(w, http.StatusOK, map[string]string{"status": "success"})
 }
 

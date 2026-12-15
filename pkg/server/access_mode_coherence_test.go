@@ -108,7 +108,7 @@ func TestTheMaskCannotStandInForAPasscodeThatIsNotThere(t *testing.T) {
 	svc := &portalService{db: srv.db}
 
 	// No passcode has ever been set. The form sends the mask anyway, with a whitelist and "and".
-	err := svc.UpdateReservationAccessControl(owner, sub, domain, "and", PasscodeMask, "10.0.0.0/8", "127.0.0.1")
+	err := svc.UpdateReservationAccessControl(owner, sub, domain, "and", PasscodeMask, "10.0.0.0/8", nil, "127.0.0.1")
 	if err == nil {
 		t.Fatal("and was accepted on a reservation with no stored passcode, because the request " +
 			"carried PasscodeMask.\nThe mask is the non-empty string \"********\", so it looks " +
@@ -141,7 +141,7 @@ func TestAMaskedEditOnAReservationThatHasAPasscodeIsAccepted(t *testing.T) {
 
 	svc := &portalService{db: srv.db}
 
-	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", chosen, "", "127.0.0.1"); err != nil {
+	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", chosen, "", nil, "127.0.0.1"); err != nil {
 		t.Fatalf("setting the passcode: %v", err)
 	}
 	stored, err := srv.db.GetSubdomainReservationByName(sub, domain)
@@ -152,7 +152,7 @@ func TestAMaskedEditOnAReservationThatHasAPasscodeIsAccepted(t *testing.T) {
 	// Treating the mask as "no passcode supplied" would reject this edit, which is the
 	// over-strict failure in the other direction.
 	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "and",
-		MaskPasscode(stored.Passcode), "10.0.0.0/8", "127.0.0.1"); err != nil {
+		MaskPasscode(stored.Passcode), "10.0.0.0/8", nil, "127.0.0.1"); err != nil {
 		t.Fatalf("a masked edit on a reservation that HAS a passcode was rejected: %v", err)
 	}
 
@@ -194,7 +194,7 @@ func TestAndWithoutAWhitelistIsRefused(t *testing.T) {
 
 	svc := &portalService{db: srv.db}
 
-	err := svc.UpdateReservationAccessControl(owner, sub, domain, "and", "a-passcode", "", "127.0.0.1")
+	err := svc.UpdateReservationAccessControl(owner, sub, domain, "and", "a-passcode", "", nil, "127.0.0.1")
 	if err == nil {
 		t.Fatal("and with an empty whitelist was accepted; the tunnel would display " +
 			"'Passcode AND Whitelist' and enforce the passcode alone")

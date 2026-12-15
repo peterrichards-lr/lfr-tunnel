@@ -276,6 +276,10 @@ scp $SSH_KEY_ARG -r resources/server/error_pages $SSH_USER@$VPS_IP:/home/$SSH_US
 echo "=> Uploading static assets..."
 scp $SSH_KEY_ARG -r pkg/server/static $SSH_USER@$VPS_IP:/home/$SSH_USER/
 
+# The edge's systemd unit is the committed file, never a copy written here (#2683).
+echo "=> Uploading the gateway's systemd unit..."
+scp $SSH_KEY_ARG resources/server/lfr-tunneld-edge.service $SSH_USER@$VPS_IP:/home/$SSH_USER/lfr-tunneld.service
+
 # 7. Upload self-healing watchdog and DDNS scripts. gateway-watchdog.sh itself has no
 #    default port -- it requires LFT_BACKEND_PORT to be set, so it's uploaded unmodified;
 #    the systemd unit's placeholder env var is what actually supplies this edge's $EDGE_PORT.
@@ -341,33 +345,10 @@ ssh $SSH_KEY_ARG $SSH_USER@$VPS_IP << REMOTE_SSH
   sudo rm -f /etc/nginx/sites-enabled/default-backup
 
   # systemd configuration
-  echo "Creating systemd configuration for lfr-tunneld..."
-  sudo tee /etc/systemd/system/lfr-tunneld.service > /dev/null << EOF
-[Unit]
-Description=Liferay Tunnel Gateway Daemon (Edge Mode)
-After=network.target
-
-[Service]
-Type=simple
-User=lfr-tunnel
-Group=lfr-tunnel
-WorkingDirectory=/etc/lfr-tunneld
-ExecStart=/usr/local/bin/lfr-tunneld --config /etc/lfr-tunneld/server-config.yaml
-Restart=on-failure
-RestartSec=5s
-
-# Security Hardening (systemd Sandboxing)
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-NoNewPrivileges=true
-CapabilityBoundingSet=
-ReadOnlyPaths=/usr/local/bin/lfr-tunneld
-ReadWritePaths=/etc/lfr-tunneld
-
-[Install]
-WantedBy=multi-user.target
-EOF
+  # The committed resources/server/lfr-tunneld-edge.service, uploaded above (#2683).
+  echo "Installing the systemd unit for lfr-tunneld..."
+  sudo install -o root -g root -m 644 /home/$SSH_USER/lfr-tunneld.service /etc/systemd/system/lfr-tunneld.service
+  rm -f /home/$SSH_USER/lfr-tunneld.service
 
   # Deploy systemd override for Nginx auto-restart
   sudo mkdir -p /etc/systemd/system/nginx.service.d/

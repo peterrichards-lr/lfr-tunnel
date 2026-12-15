@@ -2,11 +2,21 @@
 Description=Liferay Tunnel Gateway Daemon
 After=network.target
 
+# The CONTROL PLANE's unit. An edge installs lfr-tunneld-edge.service instead. Each is the only
+# copy: scripts/common/setup-central-vps.sh and setup-edge-vps.sh install these files rather than
+# writing their own, and tests/hooks/test-gateway-units.sh fails if either starts doing so again
+# (#2683). Three disagreeing copies are how a freshly provisioned central came to have no
+# ExecReload and to load no secrets.env, while production had both.
+
 [Service]
 Type=simple
 User=lfr-tunnel
 Group=lfr-tunnel
 WorkingDirectory=/etc/lfr-tunneld
+
+# Settings kept out of the config YAML (SMTP, Slack app credentials, ...). The leading '-' makes
+# the file optional. Write bare VAR=value lines: systemd silently ignores `export VAR=value`.
+EnvironmentFile=-/etc/lfr-tunneld/secrets.env
 ExecStart=/usr/local/bin/lfr-tunneld --config /etc/lfr-tunneld/server-config.yaml
 
 # `systemctl reload lfr-tunneld` re-reads edge_nodes (#1309) and the country database keys --
@@ -25,7 +35,12 @@ PrivateTmp=true
 NoNewPrivileges=true
 CapabilityBoundingSet=
 ReadOnlyPaths=/usr/local/bin/lfr-tunneld
-ReadWritePaths=/etc/lfr-tunneld
+# /etc/nginx/conf.d and the vanity webroot are here (in addition to /etc/lfr-tunneld) purely so
+# the Vanity Domain Hook (see docs/server/setup_guide.md §4.7) has somewhere to write, without
+# loosening ProtectSystem=strict/NoNewPrivileges for anything else. lfr-tunneld itself never
+# writes to either path directly -- only the hook subprocess it execs does, on the operator's
+# explicit opt-in via Admin Settings.
+ReadWritePaths=/etc/lfr-tunneld /etc/nginx/conf.d /var/www/lfr-tunnel-vanity
 
 [Install]
 WantedBy=multi-user.target

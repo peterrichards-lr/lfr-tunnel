@@ -132,7 +132,9 @@ channel, losing schedule pushes, shutdown warnings and lease kicks.
 
 `sudo systemctl reload lfr-tunneld` re-reads `edge_nodes` and applies it immediately. If it answers
 "Job type reload is not applicable", the unit predates `ExecReload` and nothing was reloaded: use
-`sudo kill -HUP "$(systemctl show -p MainPID --value lfr-tunneld)"` (setup guide §8.11.7, #2681). Removing a
+`sudo kill -HUP "$(systemctl show -p MainPID --value lfr-tunneld)"` (setup guide §8.11.7, #2681).
+Units installed by provisioning since #2683 have it, on central and on edges (an edge's comes
+from `resources/server/lfr-tunneld-edge.service`). Removing a
 node, or removing a hash from one, takes effect on the next request — no restart, and no
 interruption to any tunnel on any edge (#1309).
 
@@ -608,4 +610,4 @@ If your Edge VPS or Control Plane gateway has multiple public IP addresses confi
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

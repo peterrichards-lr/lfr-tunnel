@@ -349,6 +349,10 @@ disable_backup_scheduler: false
 
 # --- Abuse controls ---
 enable_waf: false
+# Largest request body one request may send through a tunnel, in bytes (#2689). The gateway answers
+# 413 above it, even with nothing in front of it. 0 or unset = 524288000 (500 MiB), which is also
+# what lfr-tunnel-ops renders into nginx by default; keep the two equal if you change it.
+max_request_body_bytes: 524288000
 auto_ban: {}
 ip_blacklist: []
 trusted_proxies: []

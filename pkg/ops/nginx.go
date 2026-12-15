@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"lfr-tunnel/pkg/config"
 	"lfr-tunnel/pkg/nettrust"
 )
 
@@ -293,6 +294,9 @@ type nginxRenderConfig struct {
 	Role      nginxRole
 	Groups    []nginxDomainGroup
 	LocalPort string
+	// MaxBodyBytes renders client_max_body_size for tunnel traffic (#2689). Zero or less renders the
+	// gateway's default, so a caller that never sets it gets the value the gateway enforces.
+	MaxBodyBytes int64
 	// RedirectDomain is where an edge sends browser traffic that arrives on its own apex --
 	// the control plane's landing page. Ignored for RoleCentral.
 	RedirectDomain string
@@ -515,13 +519,13 @@ server {
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto https;
 
-        client_max_body_size 500M;
+        client_max_body_size %d;
         proxy_connect_timeout 120s;
         proxy_send_timeout 120s;
         proxy_read_timeout 120s;
     }
 }
-`, cfg.LocalPort, nginxProxyHeaders)
+`, cfg.LocalPort, nginxProxyHeaders, cfg.maxBodyBytes())
 	return b.String()
 }
 
@@ -537,6 +541,7 @@ type nginxFlags struct {
 	trustedProxy      *string
 	dnsSpec           *string
 	allowVhostRemoval *bool
+	maxBodyBytes      *int64
 }
 
 // ownedCertRoot picks where a node reads the certificates for the domains it owns: the explicit
@@ -572,6 +577,8 @@ func registerNginxFlags(fs *flag.FlagSet) nginxFlags {
 			"committed DNS spec the EDGE addresses are derived from, so a cross-proxied request is attributed to the visitor rather than to the forwarding gateway -- peer edges on an edge (#1757), every edge on central (#1767); empty disables it"),
 		allowVhostRemoval: fs.Bool("allow-vhost-removal", false,
 			"proceed even if the new config stops serving a server_name the live config serves (reconcile-nginx only)"),
+		maxBodyBytes: fs.Int64("max-request-body-bytes", config.DefaultMaxRequestBodyBytes,
+			"largest request body nginx accepts through a tunnel, in bytes (#2689). Keep it equal to the gateway's max_request_body_bytes: the gateway enforces its own value too, so the smaller of the two is the real limit"),
 	}
 }
 
@@ -631,6 +638,7 @@ func buildRenderConfigFromFlags(f nginxFlags, port string) (nginxRenderConfig, e
 	cfg := nginxRenderConfig{
 		Role:           role,
 		LocalPort:      port,
+		MaxBodyBytes:   *f.maxBodyBytes,
 		RedirectDomain: strings.TrimSpace(*f.redirectDomain),
 		TrustedProxy:   strings.TrimSpace(*f.trustedProxy),
 	}
@@ -1139,4 +1147,13 @@ fi
 	fmt.Println("Applying config on the remote host (backup, swap, nginx -t, reload -- with automatic rollback on failure)...")
 	err = RunCommand("ssh", "-i", target.IdentityFile, sshTarget, remoteScript)
 	CheckFatal(err, "Reconcile failed -- see output above; the remote side should already have rolled back to its previous working config")
+}
+
+// maxBodyBytes is the client_max_body_size to render: the configured value, or the gateway's own
+// default (#2689) -- the same number the gateway enforces when its config sets none.
+func (cfg nginxRenderConfig) maxBodyBytes() int64 {
+	if cfg.MaxBodyBytes <= 0 {
+		return config.DefaultMaxRequestBodyBytes
+	}
+	return cfg.MaxBodyBytes
 }

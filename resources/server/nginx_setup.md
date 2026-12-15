@@ -160,8 +160,9 @@ server {
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto https;
 
-        # Increase request size and timeouts for deploying large Liferay bundles
-        client_max_body_size 500M;
+        # Request size and timeouts for deploying large Liferay bundles. 524288000 bytes = 500 MiB,
+        # the gateway's max_request_body_bytes default; keep the two equal (#2689).
+        client_max_body_size 524288000;
         proxy_connect_timeout 120s;
         proxy_send_timeout 120s;
         proxy_read_timeout 120s;
@@ -317,4 +318,4 @@ a trace someone sees. See `docs/server/setup_guide.md` § "What the watchdog tel
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-09-11* | *Last Reviewed: 2026-09-11*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

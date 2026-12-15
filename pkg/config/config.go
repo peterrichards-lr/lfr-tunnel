@@ -319,7 +319,13 @@ type ServerConfig struct {
 	// policy_consent_warning_days does -- it is not a way to turn the warning off.
 	TokenExpiryWarningDays int  `yaml:"token_expiry_warning_days"`
 	EnableWAF              bool `yaml:"enable_waf"`
-	DisableEmailLogin      bool `yaml:"disable_email_login"`
+	// MaxRequestBodyBytes caps one request body sent through a tunnel (#2689). The gateway
+	// enforces it itself, so it holds even where nothing fronts the listener (TLS-offloaded or
+	// HTTP-only mode); nginx is rendered with the same default by lfr-tunnel-ops. Zero or less
+	// reads as DefaultMaxRequestBodyBytes at use -- it is not a way to remove the limit. Server
+	// config file only, no environment override.
+	MaxRequestBodyBytes int64 `yaml:"max_request_body_bytes"`
+	DisableEmailLogin   bool  `yaml:"disable_email_login"`
 	// DisableNewRegistrations is the umbrella flag gating NEW account creation regardless
 	// of method (email registration or first-time SSO login) -- see issue #910. This is
 	// distinct from DisableEmailLogin, which only affects the email-specific login/register
@@ -796,6 +802,20 @@ const defaultQuotaThrottlePercent = 80
 const defaultQuotaThrottleRateLimit = 1
 
 // DefaultServerConfig returns a ServerConfig with sensible default values.
+// DefaultMaxRequestBodyBytes is the request-body cap when the config sets none (#2689): 500 MiB,
+// the value nginx's client_max_body_size was hard-coded to before it was configurable, so adopting
+// the setting changes nothing for anyone.
+const DefaultMaxRequestBodyBytes int64 = 500 << 20
+
+// EffectiveMaxRequestBodyBytes is the cap the gateway enforces: the configured value, or the default
+// for zero or less.
+func (c *ServerConfig) EffectiveMaxRequestBodyBytes() int64 {
+	if c == nil || c.MaxRequestBodyBytes <= 0 {
+		return DefaultMaxRequestBodyBytes
+	}
+	return c.MaxRequestBodyBytes
+}
+
 func DefaultServerConfig() *ServerConfig {
 	trueVal := true
 	return &ServerConfig{
@@ -823,6 +843,7 @@ func DefaultServerConfig() *ServerConfig {
 			ThrottleRateLimit: defaultQuotaThrottleRateLimit,
 		},
 		SubdomainQuarantineDays:     3,
+		MaxRequestBodyBytes:         DefaultMaxRequestBodyBytes,
 		NeverExpires:                DefaultNeverExpiresConfig(),
 		MaxTunnelRateLimit:          100,
 		EdgeShutdownWarningMinutes:  5,

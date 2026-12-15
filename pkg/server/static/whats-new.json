@@ -1,5 +1,16 @@
 [
   {
+    "version": "v1.52.20",
+    "release_date": "2026-12-15",
+    "features": [
+      "When a tunnel starts, the client now reports the access control the gateway actually enforces for it \u2014 public, passcode, IP whitelist, or both combined \u2014 instead of only echoing the options you passed on the command line. Protection set in the portal now shows up, and a passcode the tunnel's mode does not use is no longer reported as active.",
+      "The access mode choices in the local Inspector are now translated into its other languages.",
+      "Uploads and other requests with a JSON, XML, form or text body larger than 8 KB no longer fail with a 502 error. (This was fixed on the gateways and is already live.)",
+      "The gateway firewall no longer checks request bodies unless a tunnel's owner switches that on for the tunnel in the portal, because it was refusing ordinary content such as embedded videos and data imports. Web addresses are still checked for every tunnel. (Already live.)",
+      "The portal's reservation list now shows the right protection for tunnels that need a passcode or a whitelisted IP, or both, in your language. (Already live.)"
+    ]
+  },
+  {
     "version": "v1.52.19",
     "release_date": "2026-12-15",
     "features": [
@@ -31,13 +42,6 @@
     "features": [
       "A tunnel with several ports served by a regional gateway now works on every port's address, not only the first. (This was fixed on the gateways and is already live.)",
       "Starting a tunnel that is already running on this computer now stops with a message saying how to stop the running one, instead of quietly taking it over."
-    ]
-  },
-  {
-    "version": "v1.52.15",
-    "release_date": "2026-12-04",
-    "features": [
-      "Windows: the tray started with -gui no longer flashes a console window every second while a tunnel is running."
     ]
   }
 ]

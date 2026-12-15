@@ -267,11 +267,11 @@
             <div style="display: flex; flex-direction: column; gap: 6px;">
                 <label style="font-size: 11px; color: var(--text-muted);" data-i18n="client_combinator">Access Mode</label>
                 <select id="ac-mode" onchange="onAccessModeChanged()" style="background: var(--bg-base); border: 1px solid var(--border); color: var(--text-main); padding: 6px 10px; border-radius: 4px; font-size: 12px; outline: none; cursor: pointer; width: 100%;">
-                    <option value="public">🌐 Public (Anyone can access)</option>
-                    <option value="passcode">🔑 Passcode (Requires secret code)</option>
-                    <option value="whitelist">🛡️ Whitelist (Restrict by IP)</option>
-                    <option value="or">🔑/🛡️ Passcode OR Whitelist</option>
-                    <option value="and">🔒 Passcode AND Whitelist</option>
+                    <option value="public" data-i18n="client_ac_mode_public">🌐 Public (Anyone can access)</option>
+                    <option value="passcode" data-i18n="client_ac_mode_passcode">🔑 Passcode (Requires secret code)</option>
+                    <option value="whitelist" data-i18n="client_ac_mode_whitelist">🛡️ Whitelist (Restrict by IP)</option>
+                    <option value="or" data-i18n="client_ac_mode_or">🔑/🛡️ Passcode OR Whitelist</option>
+                    <option value="and" data-i18n="client_ac_mode_and">🔒 Passcode AND Whitelist</option>
                 </select>
             </div>
             <div id="ac-public-notice" style="display: none; font-size: 11px; color: var(--text-muted); margin: 6px 0 10px; padding: 8px 10px; border-radius: 4px; background: rgba(255,255,255,0.04); border: 1px solid var(--border);" data-i18n="client_access_public_notice">This tunnel is open to all traffic — anyone with the URL can reach it. Any passcode or IP list below is kept for when you switch back, and is not being applied.</div>
@@ -358,6 +358,11 @@ const clientTranslations = {
         "client_ip_whitelist": "IP Address Whitelist",
         "client_ip_placeholder": "e.g. 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "Combinator Mode",
+        "client_ac_mode_public": "🌐 Public (Anyone can access)",
+        "client_ac_mode_passcode": "🔑 Passcode (Requires secret code)",
+        "client_ac_mode_whitelist": "🛡️ Whitelist (Restrict by IP)",
+        "client_ac_mode_or": "🔑/🛡️ Passcode OR Whitelist",
+        "client_ac_mode_and": "🔒 Passcode AND Whitelist",
         "client_mode_or": "Bypass passcode if IP matched (OR)",
         "client_mode_and": "Require both passcode & IP match (AND)",
         "client_save_access": "Save Access Control",
@@ -443,6 +448,11 @@ const clientTranslations = {
         "client_ip_whitelist": "Lista Blanca de IP",
         "client_ip_placeholder": "ej. 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "Modo Combinador",
+        "client_ac_mode_public": "🌐 Público (cualquiera puede acceder)",
+        "client_ac_mode_passcode": "🔑 Código de acceso (requiere un código secreto)",
+        "client_ac_mode_whitelist": "🛡️ Lista blanca (restringir por IP)",
+        "client_ac_mode_or": "🔑/🛡️ Código de acceso O lista blanca",
+        "client_ac_mode_and": "🔒 Código de acceso Y lista blanca",
         "client_mode_or": "Ignorar contraseña si la IP coincide (O)",
         "client_mode_and": "Requerir contraseña e IP (Y)",
         "client_save_access": "Guardar Acceso",
@@ -524,6 +534,11 @@ const clientTranslations = {
         "client_ip_whitelist": "IP-Whitelist",
         "client_ip_placeholder": "z.B. 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "Kombinatormodus",
+        "client_ac_mode_public": "🌐 Öffentlich (jeder kann zugreifen)",
+        "client_ac_mode_passcode": "🔑 Passcode (erfordert einen geheimen Code)",
+        "client_ac_mode_whitelist": "🛡️ Whitelist (nach IP beschränken)",
+        "client_ac_mode_or": "🔑/🛡️ Passcode ODER Whitelist",
+        "client_ac_mode_and": "🔒 Passcode UND Whitelist",
         "client_mode_or": "Passwort überspringen wenn IP übereinstimmt (ODER)",
         "client_mode_and": "Passwort & IP erforderlich (UND)",
         "client_save_access": "Zugang speichern",
@@ -605,6 +620,11 @@ const clientTranslations = {
         "client_ip_whitelist": "Liste Blanche IP",
         "client_ip_placeholder": "ex. 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "Mode Combinateur",
+        "client_ac_mode_public": "🌐 Public (tout le monde peut accéder)",
+        "client_ac_mode_passcode": "🔑 Code d'accès (code secret requis)",
+        "client_ac_mode_whitelist": "🛡️ Liste blanche (restreindre par IP)",
+        "client_ac_mode_or": "🔑/🛡️ Code d'accès OU liste blanche",
+        "client_ac_mode_and": "🔒 Code d'accès ET liste blanche",
         "client_mode_or": "Ignorer le code si l'IP correspond (OU)",
         "client_mode_and": "Code ET IP requis (ET)",
         "client_save_access": "Enregistrer l'accès",
@@ -686,6 +706,11 @@ const clientTranslations = {
         "client_ip_whitelist": "Lista Branca de IP",
         "client_ip_placeholder": "ex. 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "Modo Combinador",
+        "client_ac_mode_public": "🌐 Público (qualquer pessoa pode aceder)",
+        "client_ac_mode_passcode": "🔑 Código de acesso (requer um código secreto)",
+        "client_ac_mode_whitelist": "🛡️ Lista de permissões (restringir por IP)",
+        "client_ac_mode_or": "🔑/🛡️ Código de acesso OU lista de permissões",
+        "client_ac_mode_and": "🔒 Código de acesso E lista de permissões",
         "client_mode_or": "Ignorar senha se o IP corresponder (OU)",
         "client_mode_and": "Exigir senha e IP (E)",
         "client_save_access": "Salvar Acesso",
@@ -767,6 +792,11 @@ const clientTranslations = {
         "client_ip_whitelist": "IPホワイトリスト",
         "client_ip_placeholder": "例 192.168.1.1, 10.0.0.0/24",
         "client_combinator": "コンビネーターモード",
+        "client_ac_mode_public": "🌐 公開（誰でもアクセス可能）",
+        "client_ac_mode_passcode": "🔑 パスコード（秘密コードが必要）",
+        "client_ac_mode_whitelist": "🛡️ ホワイトリスト（IP で制限）",
+        "client_ac_mode_or": "🔑/🛡️ パスコード または ホワイトリスト",
+        "client_ac_mode_and": "🔒 パスコード かつ ホワイトリスト",
         "client_mode_or": "IPが一致すればパスコードをバイパス (OR)",
         "client_mode_and": "パスコードとIPの両方が必要 (AND)",
         "client_save_access": "アクセスを保存",

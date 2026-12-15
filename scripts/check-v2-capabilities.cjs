@@ -96,6 +96,14 @@ const CAPABILITIES = [
     needle: 'acPasscodeConfirm',
   },
   {
+    // #2691. The only way a tunnel can opt in to the WAF's request-body rules, which are off by
+    // default since #2688. The request field is the marker: the checkbox is worthless if its
+    // value never reaches the save.
+    name: 'opt a tunnel in to WAF request-body scanning',
+    files: ['ui/src/components/ReservationsPanel.tsx'],
+    needle: 'scan_request_bodies: acScanBodies',
+  },
+  {
     // #2196. Rotating the fleet's visitor session-signing key is an operator action with no
     // other route -- there is no CLI for it -- so an arm without the control cannot do it at
     // all, which is the shape of #2101 exactly.

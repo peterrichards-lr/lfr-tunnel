@@ -439,7 +439,7 @@ func missingAccessControlValue(accessMode, passcode, whitelistIPs string) string
 	return ""
 }
 
-func (s *portalService) UpdateReservationAccessControl(user *db.User, subdomain, domain, accessMode, passcode, whitelistIPs, ip string) error {
+func (s *portalService) UpdateReservationAccessControl(user *db.User, subdomain, domain, accessMode, passcode, whitelistIPs string, scanRequestBodies *bool, ip string) error {
 	res, err := s.db.GetSubdomainReservationByName(subdomain, domain)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
@@ -468,6 +468,11 @@ func (s *portalService) UpdateReservationAccessControl(user *db.User, subdomain,
 		res.Passcode = HashPasscode(passcode)
 	}
 	res.WhitelistIPs = whitelistIPs
+	// nil means the caller did not send it -- the Inspector and the V1 portal never do -- so the
+	// stored opt-in is kept rather than reset (#2691).
+	if scanRequestBodies != nil {
+		res.ScanRequestBodies = *scanRequestBodies
+	}
 	// Stored as chosen. "or" remains the fallback for a caller that says nothing, which is the
 	// historic behaviour, but an explicit public/passcode/whitelist must survive -- it is what
 	// decides which factors the proxy applies (#2098).
@@ -512,7 +517,7 @@ func (s *portalService) UpdateReservationAccessControl(user *db.User, subdomain,
 		Action:     "subdomain.access_control_updated",
 		TargetType: "subdomain",
 		TargetID:   fmt.Sprintf("%s.%s", subdomain, domain),
-		Details:    fmt.Sprintf("Access controls updated: Mode=%s, Passcode=[MASKED], IPs=%s", res.AccessMode, res.WhitelistIPs),
+		Details:    fmt.Sprintf("Access controls updated: Mode=%s, Passcode=[MASKED], IPs=%s, ScanRequestBodies=%t", res.AccessMode, res.WhitelistIPs, res.ScanRequestBodies),
 		IPAddress:  ip,
 		CreatedAt:  time.Now(),
 	})

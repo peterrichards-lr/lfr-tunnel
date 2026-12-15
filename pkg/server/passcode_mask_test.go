@@ -87,7 +87,7 @@ func TestSavingWithoutTouchingThePasscodeKeepsItWorking(t *testing.T) {
 	svc := &portalService{db: srv.db}
 
 	// 1. Set a passcode the way a user would.
-	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", chosen, "", "127.0.0.1"); err != nil {
+	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", chosen, "", nil, "127.0.0.1"); err != nil {
 		t.Fatalf("setting the passcode: %v", err)
 	}
 
@@ -102,7 +102,7 @@ func TestSavingWithoutTouchingThePasscodeKeepsItWorking(t *testing.T) {
 	// 2. Save again, sending back exactly what the API would have handed the UI. This is the
 	//    user changing the whitelist and leaving the passcode field alone.
 	sentBack := MaskPasscode(stored.Passcode)
-	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", sentBack, "10.0.0.0/8", "127.0.0.1"); err != nil {
+	if err := svc.UpdateReservationAccessControl(owner, sub, domain, "passcode", sentBack, "10.0.0.0/8", nil, "127.0.0.1"); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 

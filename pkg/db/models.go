@@ -148,9 +148,11 @@ type SubdomainReservation struct {
 	Passcode           string     `json:"passcode"`
 	WhitelistIPs       string     `json:"whitelist_ips"`
 	AccessMode         string     `json:"access_mode"`
-	ExpiryWarningSent  int        `json:"expiry_warning_sent"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	// ScanRequestBodies opts this tunnel in to the WAF's request-body rules (#2691).
+	ScanRequestBodies bool      `json:"scan_request_bodies"`
+	ExpiryWarningSent int       `json:"expiry_warning_sent"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 type SubdomainACL struct {

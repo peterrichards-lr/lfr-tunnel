@@ -32,7 +32,7 @@ type PortalService interface {
 	DeleteReservation(user *db.User, idStr, ip string) (*db.SubdomainReservation, error)
 	RequestExtension(user *db.User, idStr, ip string) (*db.SubdomainReservation, error)
 	PromoteReservation(user *db.User, subdomain, domain, ip string) (*db.SubdomainReservation, error)
-	UpdateReservationAccessControl(user *db.User, subdomain, domain, accessMode, passcode, whitelistIPs, ip string) error
+	UpdateReservationAccessControl(user *db.User, subdomain, domain, accessMode, passcode, whitelistIPs string, scanRequestBodies *bool, ip string) error
 
 	ListInvitations(user *db.User) ([]*db.GuestInvitation, error)
 	CreateInvitation(user *db.User, subdomain, domain, name, email string, validityDays int, ip, portalURL, scheme, host string) (*db.GuestInvitation, string, error)

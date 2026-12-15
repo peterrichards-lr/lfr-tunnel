@@ -29,9 +29,9 @@ func (repo *SQLiteSubdomainRepo) CreateSubdomainReservation(r *SubdomainReservat
 	}
 
 	res, err := repo.conn.Exec(`
-		INSERT INTO subdomain_reservations (user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, r.UserID, r.Subdomain, r.Domain, r.ExpiresAt, extReq, r.Passcode, r.WhitelistIPs, r.AccessMode, r.ExpiryWarningSent, r.CreatedAt, r.UpdatedAt)
+		INSERT INTO subdomain_reservations (user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, r.UserID, r.Subdomain, r.Domain, r.ExpiresAt, extReq, r.Passcode, r.WhitelistIPs, r.AccessMode, r.ScanRequestBodies, r.ExpiryWarningSent, r.CreatedAt, r.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -52,10 +52,10 @@ func (repo *SQLiteSubdomainRepo) GetSubdomainReservation(id int64) (*SubdomainRe
 	var passcode, whitelistIPs, accessMode sql.NullString
 
 	err := repo.conn.QueryRow(`
-		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at
+		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at
 		FROM subdomain_reservations
 		WHERE id = ?
-	`, id).Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &warnSent, &r.CreatedAt, &r.UpdatedAt)
+	`, id).Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &r.ScanRequestBodies, &warnSent, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -88,10 +88,10 @@ func (repo *SQLiteSubdomainRepo) GetSubdomainReservationByName(subdomain, domain
 	var passcode, whitelistIPs, accessMode sql.NullString
 
 	err := repo.conn.QueryRow(`
-		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at
+		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at
 		FROM subdomain_reservations
 		WHERE subdomain = ? AND domain = ?
-	`, subdomain, domain).Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &warnSent, &r.CreatedAt, &r.UpdatedAt)
+	`, subdomain, domain).Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &r.ScanRequestBodies, &warnSent, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -119,7 +119,7 @@ func (repo *SQLiteSubdomainRepo) GetSubdomainReservationByName(subdomain, domain
 // ListSubdomainReservationsByUserID lists all reservations held by a specific user.
 func (repo *SQLiteSubdomainRepo) ListSubdomainReservationsByUserID(userID string) ([]*SubdomainReservation, error) {
 	rows, err := repo.conn.Query(`
-		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at
+		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at
 		FROM subdomain_reservations
 		WHERE user_id = ?
 		ORDER BY created_at DESC
@@ -135,7 +135,7 @@ func (repo *SQLiteSubdomainRepo) ListSubdomainReservationsByUserID(userID string
 		var expiresAt sql.NullTime
 		var extReq, warnSent int
 		var passcode, whitelistIPs, accessMode sql.NullString
-		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &r.ScanRequestBodies, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if expiresAt.Valid {
@@ -157,7 +157,7 @@ func (repo *SQLiteSubdomainRepo) ListSubdomainReservationsByUserID(userID string
 // ListAllSubdomainReservations returns all reservations in the system.
 func (repo *SQLiteSubdomainRepo) ListAllSubdomainReservations() ([]*SubdomainReservation, error) {
 	rows, err := repo.conn.Query(`
-		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at
+		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at
 		FROM subdomain_reservations
 		ORDER BY created_at DESC
 	`)
@@ -172,7 +172,7 @@ func (repo *SQLiteSubdomainRepo) ListAllSubdomainReservations() ([]*SubdomainRes
 		var expiresAt sql.NullTime
 		var extReq, warnSent int
 		var passcode, whitelistIPs, accessMode sql.NullString
-		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &r.ScanRequestBodies, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if expiresAt.Valid {
@@ -200,9 +200,9 @@ func (repo *SQLiteSubdomainRepo) UpdateSubdomainReservation(r *SubdomainReservat
 	}
 	_, err := repo.conn.Exec(`
 		UPDATE subdomain_reservations
-		SET expires_at = ?, extension_requested = ?, passcode = ?, whitelist_ips = ?, access_mode = ?, expiry_warning_sent = ?, updated_at = ?
+		SET expires_at = ?, extension_requested = ?, passcode = ?, whitelist_ips = ?, access_mode = ?, scan_request_bodies = ?, expiry_warning_sent = ?, updated_at = ?
 		WHERE id = ?
-	`, r.ExpiresAt, extReq, r.Passcode, r.WhitelistIPs, r.AccessMode, r.ExpiryWarningSent, r.UpdatedAt, r.ID)
+	`, r.ExpiresAt, extReq, r.Passcode, r.WhitelistIPs, r.AccessMode, r.ScanRequestBodies, r.ExpiryWarningSent, r.UpdatedAt, r.ID)
 	return err
 }
 
@@ -216,7 +216,7 @@ func (repo *SQLiteSubdomainRepo) DeleteSubdomainReservation(id int64) error {
 // that have not yet sent the warning or expiry alert corresponding to their state.
 func (repo *SQLiteSubdomainRepo) GetExpiringSubdomainReservations(now time.Time, before time.Time) ([]*SubdomainReservation, error) {
 	rows, err := repo.conn.Query(`
-		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, expiry_warning_sent, created_at, updated_at
+		SELECT id, user_id, subdomain, domain, expires_at, extension_requested, passcode, whitelist_ips, access_mode, scan_request_bodies, expiry_warning_sent, created_at, updated_at
 		FROM subdomain_reservations
 		WHERE expires_at IS NOT NULL AND (
 			(expires_at <= ? AND expires_at > ? AND expiry_warning_sent = 0) OR
@@ -234,7 +234,7 @@ func (repo *SQLiteSubdomainRepo) GetExpiringSubdomainReservations(now time.Time,
 		var expiresAt sql.NullTime
 		var extReq, warnSent int
 		var passcode, whitelistIPs, accessMode sql.NullString
-		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Subdomain, &r.Domain, &expiresAt, &extReq, &passcode, &whitelistIPs, &accessMode, &r.ScanRequestBodies, &warnSent, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if expiresAt.Valid {

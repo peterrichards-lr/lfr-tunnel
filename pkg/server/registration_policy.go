@@ -431,16 +431,6 @@ func (s *Server) applySubdomainReservationPolicy(subdomain string, domains []str
 	return s.createSubdomainReservations(subdomain, domainsToReserve, user, userRec)
 }
 
-// accessControlSlot indexes the [3]string a lease carries its access controls in. The tuple is
-// what applyAccessControlsToLeases and the edge's access_controls payload both already expect;
-// naming the positions stops a fourth copy of the same literal ordering from being written from
-// memory.
-const (
-	accessControlPasscode = iota
-	accessControlWhitelistIPs
-	accessControlAccessMode
-)
-
 // resolveAccessControls applies any passcode and IP whitelist this registration supplied to the
 // user's reservation rows, and returns what each domain's lease should enforce, keyed by domain.
 //
@@ -463,8 +453,8 @@ const (
 // Returns an empty, non-nil map when there is no database, so both callers can range over the
 // result without a nil check. An edge holds no database of its own, so what this returns is the
 // only thing it can enforce from (#1367).
-func (s *Server) resolveAccessControls(subdomain string, domains []string, userID, passcode, whitelistIPs string) map[string][3]string {
-	byDomain := make(map[string][3]string, len(domains))
+func (s *Server) resolveAccessControls(subdomain string, domains []string, userID, passcode, whitelistIPs string) map[string]accessControls {
+	byDomain := make(map[string]accessControls, len(domains))
 	if s.db == nil {
 		return byDomain
 	}
@@ -487,11 +477,7 @@ func (s *Server) resolveAccessControls(subdomain string, domains []string, userI
 				slog.Info(fmt.Sprintf("[Server] Failed to update access controls on registration for %s on %s: %v", subdomain, d, err))
 			}
 		}
-		var slot [3]string
-		slot[accessControlPasscode] = existing.Passcode
-		slot[accessControlWhitelistIPs] = existing.WhitelistIPs
-		slot[accessControlAccessMode] = existing.AccessMode
-		byDomain[d] = slot
+		byDomain[d] = accessControlsOf(existing)
 	}
 	return byDomain
 }

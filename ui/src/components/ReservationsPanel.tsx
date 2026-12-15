@@ -22,6 +22,8 @@ interface Reservation {
   access_mode?: string;
   passcode?: string;
   whitelist_ips?: string;
+  // The WAF's request-body rules, per tunnel and off unless opted in (#2691).
+  scan_request_bodies?: boolean;
 }
 
 // Which factors a mode actually applies (#2155).
@@ -443,6 +445,7 @@ export default function ReservationsPanel() {
   const acFields = accessControlFieldsForMode(acMode);
   const [acPasscode, setAcPasscode] = useState('');
   const [acWhitelist, setAcWhitelist] = useState('');
+  const [acScanBodies, setAcScanBodies] = useState(false);
   const [acPasscodeConfirm, setAcPasscodeConfirm] = useState('');
   const [acError, setAcError] = useState('');
   const [acSaving, setAcSaving] = useState(false);
@@ -457,6 +460,7 @@ export default function ReservationsPanel() {
     setAcPasscodeConfirm('');
     setAcError('');
     setAcWhitelist(res.whitelist_ips || '');
+    setAcScanBodies(res.scan_request_bodies === true);
   };
 
   const handleUpdateAccessControl = async () => {
@@ -478,6 +482,7 @@ export default function ReservationsPanel() {
         // The mask when untouched, so the gateway leaves the stored passcode alone.
         passcode: acPasscode === '' ? '********' : acPasscode,
         whitelist_ips: acWhitelist,
+        scan_request_bodies: acScanBodies,
       });
       fetchData();
       setAcModalReservation(null);
@@ -1029,6 +1034,26 @@ export default function ReservationsPanel() {
               </p>
             </div>
           }
+
+          {/* Independent of the access mode: it decides what is inspected, not who may connect
+              (#2691). Off by default because the body rules refuse ordinary content (#2688). */}
+          <div className="form-group">
+            <label className="flex items-center gap-sm text-sm">
+              <input
+                type="checkbox"
+                id="scan-request-bodies"
+                checked={acScanBodies}
+                onChange={(e) => setAcScanBodies(e.target.checked)}
+              />
+              {t('waf_scan_bodies', 'Scan request bodies for attacks')}
+            </label>
+            <p className="form-hint">
+              {t(
+                'waf_scan_bodies_hint',
+                'Blocks requests whose body looks like SQL, script or command injection. It can refuse legitimate content, so use it only for apps you do not trust.',
+              )}
+            </p>
+          </div>
 
           <div className="flex gap-sm justify-end">
             <button

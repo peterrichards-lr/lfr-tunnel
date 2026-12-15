@@ -135,15 +135,22 @@ func TestApplyAccessControlsToLeases_MatchesTheRegisteredHost(t *testing.T) {
 
 	applyAccessControlsToLeases(reg, "peters",
 		[]string{"lfr-demo.se", "lfr-demo.online"},
-		map[string][3]string{
-			"lfr-demo.se":     {"se-pass", "", "or"},
-			"lfr-demo.online": {"online-pass", "", "or"},
+		map[string]accessControls{
+			"lfr-demo.se":     {Passcode: "se-pass", AccessMode: "or", ScanRequestBodies: true},
+			"lfr-demo.online": {Passcode: "online-pass", AccessMode: "or"},
 		})
 
 	reg.RLock()
 	se, _, _ := reg.leases["peters.lfr-demo.se"].AccessControls()
 	online, _, _ := reg.leases["peters.lfr-demo.online"].AccessControls()
+	seScans := reg.leases["peters.lfr-demo.se"].ScansRequestBodies()
+	onlineScans := reg.leases["peters.lfr-demo.online"].ScansRequestBodies()
 	reg.RUnlock()
+
+	// The WAF body opt-in is per domain too (#2691).
+	if !seScans || onlineScans {
+		t.Errorf("body-scan opt-in was not applied per domain: se=%v (want true) online=%v (want false)", seScans, onlineScans)
+	}
 
 	// Per domain, not per session: the same subdomain can carry different rules on each.
 	if se != "se-pass" || online != "online-pass" {

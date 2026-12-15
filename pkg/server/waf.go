@@ -36,8 +36,9 @@ func hasCmdPotential(s string) bool {
 	return strings.Contains(s, ";") || strings.Contains(s, "&") || strings.Contains(s, "|")
 }
 
-// IsMaliciousRequest scans the request parameters, headers, and body for common exploit signatures.
-// Returns true, rule category, and description if a vulnerability is detected.
+// IsMaliciousRequest scans the URL path, query parameters, User-Agent and cookies for common
+// exploit signatures, for every tunnel. Returns true, rule category, and description if a
+// vulnerability is detected. The body has its own, opt-in check: IsMaliciousRequestBody.
 func IsMaliciousRequest(r *http.Request) (bool, string, string) {
 	// 1. Scan URL Path
 	path := r.URL.Path
@@ -95,7 +96,22 @@ func IsMaliciousRequest(r *http.Request) (bool, string, string) {
 		}
 	}
 
-	// 4. Scan Request Body (limit to write methods, text-like media types, and max 8KB to avoid overhead/DOS)
+	// The request body is NOT scanned here; see IsMaliciousRequestBody (#2688).
+	return false, "", ""
+}
+
+// IsMaliciousRequestBody applies the WAF's rules to the request body. It runs only for a tunnel
+// that opted in (TunnelLease.ScansRequestBodies, #2688), never by default.
+//
+// Off by default because these are keyword regexes applied to free text: they refused 8 of 9
+// ordinary Liferay payloads tested -- "Please select a size from the menu", a YouTube iframe, an
+// inline SVG, a "Name; ID; Price" import -- and production showed people retrying saves after the
+// 403. They are also easy to get past: only the first 8 KB is read and multipart is skipped. So by
+// default they block honest content and stop little; an owner sharing an app they do not trust can
+// still switch them on for that tunnel.
+//
+// Limited to write methods, text-like media types, and the first 8 KB, to bound the cost.
+func IsMaliciousRequestBody(r *http.Request) (bool, string, string) {
 	isWriteMethod := r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch
 	contentType := r.Header.Get("Content-Type")
 	isText := strings.HasPrefix(contentType, "application/x-www-form-urlencoded") ||

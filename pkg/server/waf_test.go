@@ -145,7 +145,12 @@ func TestWAF_RuleScanning(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 
+			// Both checks, as for a tunnel that opted in to the body rules (#2688). The default,
+			// where only IsMaliciousRequest runs, is covered by waf_body_optin_test.go.
 			blocked, category, _ := IsMaliciousRequest(req)
+			if !blocked {
+				blocked, category, _ = IsMaliciousRequestBody(req)
+			}
 			if blocked != tt.isBlocked {
 				t.Errorf("Expected blocked = %t, got %t", tt.isBlocked, blocked)
 			}

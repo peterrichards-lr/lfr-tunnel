@@ -18,7 +18,8 @@ func TestWAF_ScannedBodyReachesUpstreamWhole(t *testing.T) {
 		r := httptest.NewRequest("POST", "/o/c/objects", bytes.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 
-		if blocked, category, _ := IsMaliciousRequest(r); blocked {
+		// The body check, which is the one that reads and restores the body (#2688 made it opt-in).
+		if blocked, category, _ := IsMaliciousRequestBody(r); blocked {
 			t.Fatalf("size %d: a clean body was blocked as %s", size, category)
 		}
 		got, err := io.ReadAll(r.Body)
@@ -39,7 +40,7 @@ func TestWAF_LargeBodyStillScansItsPrefix(t *testing.T) {
 	body := `{"q":"<script>alert(1)</script>","pad":"` + strings.Repeat("a", 20000) + `"}`
 	r := httptest.NewRequest("POST", "/o/c/objects", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	if blocked, _, _ := IsMaliciousRequest(r); !blocked {
-		t.Fatal("an XSS payload in the first 8 KB of a 20 KB body was not blocked")
+	if blocked, _, _ := IsMaliciousRequestBody(r); !blocked {
+		t.Fatal("with the body rules on, an XSS payload in the first 8 KB of a 20 KB body was not blocked")
 	}
 }

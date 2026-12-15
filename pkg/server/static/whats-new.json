@@ -1,5 +1,13 @@
 [
   {
+    "version": "v1.52.19",
+    "release_date": "2026-12-15",
+    "features": [
+      "When a tunnel's gateway goes away and the client can't hear back from the other regions in time, it no longer picks one at random. It listens a little longer, then picks the region that answered fastest last time, or failing that the gateway that told it about the regions, so a tunnel in Europe no longer ends up on a gateway on the other side of the world.",
+      "On the gateways, the country database behind the anonymous usage-by-country figures is now refreshed monthly and checked for damage every day. (This is already live.)"
+    ]
+  },
+  {
     "version": "v1.52.18",
     "release_date": "2026-12-14",
     "features": [
@@ -30,14 +38,6 @@
     "release_date": "2026-12-04",
     "features": [
       "Windows: the tray started with -gui no longer flashes a console window every second while a tunnel is running."
-    ]
-  },
-  {
-    "version": "v1.52.14",
-    "release_date": "2026-12-03",
-    "features": [
-      "Liferay Docker Manager now recognises a tunnel shared on a custom domain as a custom-domain share, because the local Inspector reports it correctly.",
-      "Security and maintenance updates to the portal and the AWS libraries the gateways use."
     ]
   }
 ]

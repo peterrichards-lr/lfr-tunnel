@@ -548,11 +548,13 @@ func main() {
 	if cfg.RateLimit > 0 {
 		fmt.Printf("[Client] Requested Subdomain Rate Limit: %d req/s\n", cfg.RateLimit)
 	}
+	// What was ASKED for, not what is enforced: the reservation's stored mode decides which of
+	// these the gateway applies, and is reported after registration below (#2698).
 	if cfg.Passcode != "" {
-		fmt.Printf("[Client] Data Plane Passcode Protection is ENABLED\n")
+		fmt.Printf("[Client] Requested passcode protection\n")
 	}
 	if cfg.WhitelistIPs != "" {
-		fmt.Printf("[Client] Data Plane IP Whitelisting is ENABLED (%s)\n", cfg.WhitelistIPs)
+		fmt.Printf("[Client] Requested IP whitelist (%s)\n", cfg.WhitelistIPs)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -567,6 +569,9 @@ func main() {
 	// Inspector would show the real access control from the second gateway onwards and a
 	// hardcoded default on the one someone actually opens it on (#2130).
 	applyGatewayAccessControl(engine, regResp)
+	if line, ok := gatewayAccessControlLine(regResp); ok {
+		fmt.Printf("[Client] Access control: %s\n", line)
+	}
 
 	// A gateway named with -server is used and nothing else -- the failover path is gated on
 	// !isExplicitServer. That is the right contract, but it was never disclosed: a pinned

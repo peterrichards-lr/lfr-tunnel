@@ -84,6 +84,11 @@ async function openAccessControl(page: any, subdomain: string) {
   await expect(page.getByRole('dialog')).toBeVisible();
 }
 
+// The dialog's one primary button is Save. Clicked by role in the dialog rather than by its label,
+// which is a prefix of other buttons the portal ships ("Save Changes", "Save Limit", ...).
+const save = (page: any) =>
+  page.getByRole('dialog').locator('button.btn-primary').click();
+
 const toggle = (page: any) =>
   page.getByRole('checkbox', { name: /Scan request bodies/ });
 
@@ -103,7 +108,7 @@ test.describe('V2 per-tunnel WAF body-scan opt-in (#2691)', () => {
     await expect(toggle(page)).toBeChecked();
 
     await toggle(page).uncheck();
-    await page.getByRole('button', { name: 'Save' }).click();
+    await save(page);
     await expect.poll(saved).not.toBeNull();
     expect(saved().subdomain).toBe('scanning');
     expect(saved().scan_request_bodies).toBe(false);
@@ -120,7 +125,7 @@ test.describe('V2 per-tunnel WAF body-scan opt-in (#2691)', () => {
     await expect(toggle(page)).not.toBeChecked();
 
     await toggle(page).check();
-    await page.getByRole('button', { name: 'Save' }).click();
+    await save(page);
     await expect.poll(saved).not.toBeNull();
     expect(saved().subdomain).toBe('plain');
     expect(saved().scan_request_bodies).toBe(true);

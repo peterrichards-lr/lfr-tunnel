@@ -282,6 +282,19 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 2.45 WAF request-body rules, only for a tunnel that opted in (#2688). They run here rather
+	// than with the other WAF rules above because the choice is per tunnel, so it needs the
+	// lease -- and after access control, so a visitor who may not reach the tunnel at all does
+	// not get its body read.
+	if p.config != nil && p.config.EnableWAF && lease.ScansRequestBodies() {
+		if blocked, category, reason := IsMaliciousRequestBody(r); blocked {
+			clientIP := p.clientIP(r)
+			slog.Info(fmt.Sprintf("[WAF] Blocked malicious request on %s from IP %s. Category: %s, Reason: %s", host, clientIP, category, reason))
+			p.serveBlockedPage(w, r, host, category, reason, clientIP)
+			return
+		}
+	}
+
 	// 2.5 HTTP Basic Auth Protection
 	if lease.BasicAuth != "" {
 		authHeader := r.Header.Get("Authorization")

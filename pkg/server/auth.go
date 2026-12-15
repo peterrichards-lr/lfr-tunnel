@@ -84,10 +84,16 @@ type TunnelLease struct {
 	passcode     string
 	whitelistIPs string
 	accessMode   string
-	AddedHeaders map[string]string `json:"added_headers"`
-	Status       string            `json:"status"` // e.g., "up", "maintenance", "down"
-	BytesIn      uint64            `json:"bytes_in"`
-	BytesOut     uint64            `json:"bytes_out"`
+	// scanRequestBodies opts this tunnel in to the WAF's request-body rules (#2688). Off by
+	// default: the body rules are keyword regexes that refused 8 of 9 ordinary Liferay payloads
+	// tested ("select a size from", a YouTube iframe, "Name; ID" imports), and they are easy to
+	// bypass (first 8 KB only, multipart skipped), so they cost honest users more than they stop
+	// attackers. The URL, query, header and cookie rules apply to every tunnel regardless.
+	scanRequestBodies bool
+	AddedHeaders      map[string]string `json:"added_headers"`
+	Status            string            `json:"status"` // e.g., "up", "maintenance", "down"
+	BytesIn           uint64            `json:"bytes_in"`
+	BytesOut          uint64            `json:"bytes_out"`
 	// LastBytesIn/LastBytesOut are the watermark of what has already been reported, and are
 	// read and written ONLY under the registry lock -- by TakeByteDeltas and by the
 	// OnLeaseCleanup callback, which CleanLease invokes with that lock held. They are
@@ -219,6 +225,20 @@ func (l *TunnelLease) SetAccessControls(passcode, whitelistIPs, accessMode strin
 	l.passcode = passcode
 	l.whitelistIPs = whitelistIPs
 	l.accessMode = accessMode
+}
+
+// ScansRequestBodies reports whether this tunnel opted in to the WAF's request-body rules (#2688).
+func (l *TunnelLease) ScansRequestBodies() bool {
+	l.accessMu.RLock()
+	defer l.accessMu.RUnlock()
+	return l.scanRequestBodies
+}
+
+// SetScanRequestBodies opts this tunnel in to, or out of, the WAF's request-body rules (#2688).
+func (l *TunnelLease) SetScanRequestBodies(on bool) {
+	l.accessMu.Lock()
+	defer l.accessMu.Unlock()
+	l.scanRequestBodies = on
 }
 
 var (

@@ -567,39 +567,23 @@ This is the same "restricted secrets file" pattern used for client-side tokens i
 [`getting_started.md`'s Option C](../getting_started.md#option-c-restricted-secrets-file-advanced-secure),
 applied at the systemd layer instead of a shell profile.
 
-Create a systemd unit file at `/etc/systemd/system/lfr-tunneld.service`:
+Install the committed systemd unit, `resources/server/lfr-tunneld.service`, as
+`/etc/systemd/system/lfr-tunneld.service`. Copy it to the server and install it; do not retype it
+(an edge uses `resources/server/lfr-tunneld-edge.service` instead, see the edge setup guide):
 ```bash
-sudo nano /etc/systemd/system/lfr-tunneld.service
+# from a checkout of this repository
+scp resources/server/lfr-tunneld.service <user>@<server>:/tmp/
+# on the server
+sudo install -o root -g root -m 644 /tmp/lfr-tunneld.service /etc/systemd/system/lfr-tunneld.service
 ```
 
-Paste the hardened service script:
-```ini
-[Unit]
-Description=Liferay Tunnel Gateway Daemon
-After=network.target
+That file is the only copy (#2683). This guide used to print the unit inline, and the provisioning
+scripts each wrote their own, and the copies drifted: a freshly provisioned central got no
+`ExecReload` (so `systemctl reload` failed) and did not load `secrets.env`. It carries, among the
+sandboxing settings, `EnvironmentFile=-/etc/lfr-tunneld/secrets.env`,
+`ExecReload=/bin/kill -HUP $MAINPID` (§8.11.7), and the extra `ReadWritePaths` the Vanity Domain
+Hook needs (§4.7).
 
-[Service]
-Type=simple
-User=lfr-tunnel
-Group=lfr-tunnel
-WorkingDirectory=/etc/lfr-tunneld
-EnvironmentFile=-/etc/lfr-tunneld/secrets.env
-ExecStart=/usr/local/bin/lfr-tunneld --config /etc/lfr-tunneld/server-config.yaml
-Restart=on-failure
-RestartSec=5s
-
-# Security Hardening (systemd Sandboxing)
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-NoNewPrivileges=true
-CapabilityBoundingSet=
-ReadOnlyPaths=/usr/local/bin/lfr-tunneld
-ReadWritePaths=/etc/lfr-tunneld
-
-[Install]
-WantedBy=multi-user.target
-```
 The leading `-` on `EnvironmentFile=-/etc/lfr-tunneld/secrets.env` makes it optional —
 deployments that don't need any `LFT_*` secret overrides (e.g. a local Postfix relay
 with no auth) can skip creating the file entirely rather than the service failing to
@@ -1782,17 +1766,21 @@ sudo systemctl reload lfr-tunneld
 
 > [!WARNING]
 > **"Job type reload is not applicable for unit lfr-tunneld.service" means your unit file predates
-> `ExecReload`, and nothing was reloaded** (#2681). The repo's `resources/server/lfr-tunneld.service`
-> has carried `ExecReload=/bin/kill -HUP $MAINPID` for some time, but `deploy` never updates unit
-> files, so a box provisioned earlier keeps the old one. This was true of central until 2026-12-14.
-> Signal the main process instead, which works with either unit:
+> `ExecReload`, and nothing was reloaded** (#2681). Both committed units
+> (`resources/server/lfr-tunneld.service`, and `lfr-tunneld-edge.service` for an edge) carry
+> `ExecReload=/bin/kill -HUP $MAINPID`, and since #2683 provisioning installs them, but `deploy`
+> never updates unit files, so a box provisioned earlier keeps the old one. Signal the main process
+> instead, which works with either unit:
 >
 > ```bash
 > sudo kill -HUP "$(systemctl show -p MainPID --value lfr-tunneld)"
 > ```
 >
-> Or update the unit once (install the repo's file, then `sudo systemctl daemon-reload`; no restart
-> needed), after which `systemctl reload` works.
+> Or update the unit once (install the committed file for the box's role as in §4.5, then
+> `sudo systemctl daemon-reload`; no restart needed), after which `systemctl reload` works. Before
+> #2683 the control-plane file lacked `EnvironmentFile` and the vanity `ReadWritePaths`, so do not
+> install a copy older than that on central: it would drop `secrets.env` and break the Vanity
+> Domain Hook.
 
 `SIGHUP` re-reads `country_db_path`, its `geolite2_db_path` alias, and `country_db_provider`, and
 applies them to the running process — the old database is closed, the new one is opened, and the
@@ -2198,4 +2186,4 @@ reserved_subdomains:
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

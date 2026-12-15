@@ -1,0 +1,39 @@
+[Unit]
+Description=Liferay Tunnel Gateway Daemon (Edge Mode)
+After=network.target
+
+# An EDGE's unit; the control plane installs lfr-tunneld.service. scripts/common/setup-edge-vps.sh
+# installs this file rather than writing its own, and tests/hooks/test-gateway-units.sh fails if
+# it starts doing so again (#2683).
+#
+# It differs from the control plane's unit only where the role does: an edge runs no Vanity
+# Domain Hook, so it gets no write access to /etc/nginx/conf.d or a vanity webroot.
+
+[Service]
+Type=simple
+User=lfr-tunnel
+Group=lfr-tunnel
+WorkingDirectory=/etc/lfr-tunneld
+
+# Optional, as on the control plane; no edge setting currently needs it. Bare VAR=value lines only.
+EnvironmentFile=-/etc/lfr-tunneld/secrets.env
+ExecStart=/usr/local/bin/lfr-tunneld --config /etc/lfr-tunneld/server-config.yaml
+
+# SIGHUP reloads the config keys that support it (#1309, #1998) without a restart, which would
+# drop every tunnel this edge holds. Without this line `systemctl reload` reports "Job type
+# reload is not applicable" and nothing happens (#2681).
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+
+# Security Hardening (systemd Sandboxing)
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ReadOnlyPaths=/usr/local/bin/lfr-tunneld
+ReadWritePaths=/etc/lfr-tunneld
+
+[Install]
+WantedBy=multi-user.target

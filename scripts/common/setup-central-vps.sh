@@ -163,6 +163,11 @@ scp $SSH_KEY_ARG -r resources/server/error_pages $SSH_USER@$VPS_IP:/home/$SSH_US
 echo "=> Uploading static assets..."
 scp $SSH_KEY_ARG -r pkg/server/static $SSH_USER@$VPS_IP:/home/$SSH_USER/
 
+# The gateway's systemd unit is the committed file, never a copy written here (#2683): an inline
+# copy is how a fresh central came to have no ExecReload and to load no secrets.env.
+echo "=> Uploading the gateway's systemd unit..."
+scp $SSH_KEY_ARG resources/server/lfr-tunneld.service $SSH_USER@$VPS_IP:/home/$SSH_USER/lfr-tunneld.service
+
 # 7. Upload self-healing watchdog and Nginx auto-restart override. gateway-watchdog.sh
 #    itself has no default port -- it requires LFT_BACKEND_PORT to be set, so it's
 #    uploaded unmodified; the systemd unit's placeholder env var is what actually
@@ -226,39 +231,10 @@ ssh $SSH_KEY_ARG $SSH_USER@$VPS_IP << REMOTE_SSH
   sudo rm -f /etc/nginx/sites-enabled/default
 
   # systemd configuration
-  echo "Creating systemd configuration for lfr-tunneld..."
-  sudo tee /etc/systemd/system/lfr-tunneld.service > /dev/null << EOF
-[Unit]
-Description=Liferay Tunnel Gateway Daemon
-After=network.target
-
-[Service]
-Type=simple
-User=lfr-tunnel
-Group=lfr-tunnel
-WorkingDirectory=/etc/lfr-tunneld
-ExecStart=/usr/local/bin/lfr-tunneld --config /etc/lfr-tunneld/server-config.yaml
-Restart=on-failure
-RestartSec=5s
-
-# Security Hardening (systemd Sandboxing)
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-NoNewPrivileges=true
-CapabilityBoundingSet=
-ReadOnlyPaths=/usr/local/bin/lfr-tunneld
-# /etc/nginx/conf.d and the vanity webroot are here (in addition to
-# /etc/lfr-tunneld) purely so the Vanity Domain Hook (see
-# docs/server/setup_guide.md §4.7) has somewhere to write, without loosening
-# ProtectSystem=strict/NoNewPrivileges for anything else. lfr-tunneld itself
-# never writes to either path directly -- only the hook subprocess it execs
-# does, on the operator's explicit opt-in via Admin Settings.
-ReadWritePaths=/etc/lfr-tunneld /etc/nginx/conf.d /var/www/lfr-tunnel-vanity
-
-[Install]
-WantedBy=multi-user.target
-EOF
+  # The committed resources/server/lfr-tunneld.service, uploaded above (#2683).
+  echo "Installing the systemd unit for lfr-tunneld..."
+  sudo install -o root -g root -m 644 /home/$SSH_USER/lfr-tunneld.service /etc/systemd/system/lfr-tunneld.service
+  rm -f /home/$SSH_USER/lfr-tunneld.service
 
   # Vanity Domain Hook support directories (see docs/server/setup_guide.md
   # §4.7). /etc/nginx/conf.d is already glob-included by the distro's default

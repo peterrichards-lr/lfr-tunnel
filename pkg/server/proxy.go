@@ -11,6 +11,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -247,6 +248,14 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = h
 	}
 
+	// 1.5 Request-body cap (#2689). In the gateway as well as nginx, so it holds where nothing
+	// fronts this listener. A declared Content-Length over the cap is refused before anything is
+	// read; a body that streams past it (chunked, or a lying length) is cut off by MaxBytesReader
+	// and answered 413 by the proxy's error handler, see bodyTooLarge.
+	if !p.capRequestBody(w, r) {
+		return
+	}
+
 	// 2. Web Application Firewall (WAF) Protection
 	if p.config != nil && p.config.EnableWAF {
 		if blocked, category, reason := IsMaliciousRequest(r); blocked {
@@ -402,6 +411,10 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Deliberately still 502. A lease exists and the tunnel is up; the
 			// developer's own local server is what failed, which is exactly what a bad
 			// gateway is. Only the lease-miss path above changed (#1251).
+			if bodyTooLarge(err) {
+				serveBodyTooLarge(w, p.config)
+				return
+			}
 			slog.Info(fmt.Sprintf("[Proxy] Routing failure to %s (127.0.0.1:%d): %v", host, lease.LocalPort, err))
 			p.serveOfflinePage(w, req, host, http.StatusBadGateway)
 		},
@@ -534,6 +547,10 @@ func (p *ProxyHandler) tryCrossNodeProxy(w http.ResponseWriter, r *http.Request,
 			proxyutil.AppendPeerToXForwardedFor(pr)
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+			if bodyTooLarge(err) {
+				serveBodyTooLarge(w, p.config)
+				return
+			}
 			slog.Info(fmt.Sprintf("[Proxy] Cross-node routing failure for %s to %s (%s): %v", host, targetNodeID, targetURL, err))
 			p.serveOfflinePage(w, req, host, http.StatusBadGateway)
 		},
@@ -1376,4 +1393,32 @@ func VerifyPasscode(rawPasscode, hashedPasscode string) bool {
 	// Legacy: plaintext, from before #466 hashed anything at all. Kept for the same reason and on
 	// the same terms -- it upgrades itself away on first use.
 	return subtle.ConstantTimeCompare([]byte(rawPasscode), []byte(hashedPasscode)) == 1
+}
+
+// capRequestBody enforces max_request_body_bytes (#2689). It refuses a request whose declared
+// Content-Length is over the cap, and wraps every other body so reading past the cap fails.
+// Returns false when it has already answered.
+func (p *ProxyHandler) capRequestBody(w http.ResponseWriter, r *http.Request) bool {
+	limit := p.config.EffectiveMaxRequestBodyBytes()
+	if r.ContentLength > limit {
+		serveBodyTooLarge(w, p.config)
+		return false
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+	return true
+}
+
+// bodyTooLarge reports whether a proxy error is the request body running past the cap, so the
+// visitor is told 413 -- what nginx would have said -- rather than shown the "offline" 502 page
+// for an application that is perfectly healthy.
+func bodyTooLarge(err error) bool {
+	var mbe *http.MaxBytesError
+	return errors.As(err, &mbe)
+}
+
+func serveBodyTooLarge(w http.ResponseWriter, cfg *config.ServerConfig) {
+	http.Error(w, fmt.Sprintf("Request body too large: this gateway accepts at most %d bytes per request.",
+		cfg.EffectiveMaxRequestBodyBytes()), http.StatusRequestEntityTooLarge)
 }

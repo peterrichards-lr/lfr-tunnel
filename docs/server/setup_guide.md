@@ -1362,6 +1362,7 @@ To prevent developers from seeing client CLI update warnings when you deploy cos
     * Raising `min_client_version` starts a new window, and a new email, for each user whose client then registers below it. A user who never registers again is not emailed under the new floor.
     * The portal banner, by contrast, follows the version the user's client last reported.
 * `latest_client_version`: Specifies the latest recommended client CLI version. If set, the gateway will return this version as the `latest_version` to connecting client instances. If a client's version is older than this (but newer than `min_client_version`), it displays a soft update warning.
+* `max_request_body_bytes`: The largest request body one request may send through a tunnel, in bytes (#2689). Default `524288000` (500 MiB); `0` or a negative number also means the default, not "no limit". The gateway enforces it itself, answering **413**, so it holds even where nothing fronts the gateway's listener. nginx has its own limit, rendered by `lfr-tunnel-ops render-nginx-config` / `reconcile-nginx` from `-max-request-body-bytes`, which defaults to the same value. The smaller of the two is the real limit, so if you change one, change the other and reconcile nginx.
 
 #### How it works:
 1. **Server-only fixes (e.g., v1.9.4)**:

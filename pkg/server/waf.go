@@ -106,8 +106,16 @@ func IsMaliciousRequest(r *http.Request) (bool, string, string) {
 	if isWriteMethod && isText && r.Body != nil && r.Body != http.NoBody {
 		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 8192))
 		if err == nil {
-			// Restore request body reader so the actual reverse proxy can read it downstream
-			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			// Put back the scanned prefix FOLLOWED BY the unread remainder, with the original
+			// closer. Restoring only the prefix cut every text body over 8 KB short of its
+			// Content-Length, so the proxy refused to send it and the visitor got a 502 (#2686).
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{
+				Reader: io.MultiReader(bytes.NewReader(bodyBytes), r.Body),
+				Closer: r.Body,
+			}
 
 			bodyStr := string(bodyBytes)
 			if strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {

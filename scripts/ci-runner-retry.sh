@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# ci-runner-retry.sh -- decide whether a finished CI run failed only because GitHub never gave a
-# job a runner, and so should be re-run once (#2603).
+# ci-runner-retry.sh -- decide whether a finished CI run failed only for a reason that is not the
+# code's, and so should be re-run once: GitHub never gave a job a runner (#2603), or a Windows test
+# job died inside Go's own runtime (#2694).
 #
 #   scripts/ci-runner-retry.sh <run-id>
 #
 # Prints one line and exits 0:
-#   rerun: <jobs>   every job that did not pass was lost to runner capacity (CI Gate aside)
+#   rerun: <jobs>   every job that did not pass was lost to runner capacity or to the Go runtime
+#                   crash below (CI Gate aside)
 #   skip: <reason>  anything else
 # Exits 2 if the run's jobs cannot be read, so the workflow fails visibly rather than guessing.
 #
@@ -22,11 +24,20 @@
 # it as well would just repeat it. CI Gate is the one exception, because it fails as a consequence
 # of the lost leg and `gh run rerun --failed` re-runs it with it.
 #
+# THE GO RUNTIME CRASH (#2694). Since Go 1.26.12, a Windows test leg sometimes dies with
+# "fatal error: exception dispatched below goroutine stack bottom" -- golang/go#81238, an exception-
+# handling bug on windows/amd64 that depends on the runner's CPU. The stack holds only runtime
+# frames and a fresh runner passes, so it is retried like a lost runner. Narrowly: a FAILED job
+# whose name says Windows and whose log carries that exact line. Anything else still needs a person.
+# REMOVE this once a Go release fixes golang/go#81238.
+#
 # Fixtures (tests/hooks/test-ci-runner-retry.sh): CI_RETRY_JOBS_JSON is a file shaped like the
-# API's {"jobs": [...]}, and CI_RETRY_ANNOTATIONS_DIR holds <job-id>.json annotation arrays.
+# API's {"jobs": [...]}, CI_RETRY_ANNOTATIONS_DIR holds <job-id>.json annotation arrays, and
+# CI_RETRY_LOGS_DIR holds <job-id>.log job logs.
 set -euo pipefail
 
 NOT_ACQUIRED='was not acquired by Runner'
+GO_RUNTIME_CRASH='fatal error: exception dispatched below goroutine stack bottom'
 GATE_JOB='CI Gate'
 
 run_id="${1:?usage: $0 <run-id>}"
@@ -50,6 +61,17 @@ read_annotations() {
 	fi
 }
 
+# Read with curl, not `gh api`: gh refuses to print a response containing terminal escape
+# sequences, and a job log is full of them, so `gh api .../logs` returns an error instead.
+read_log() {
+	if [ -n "${CI_RETRY_LOGS_DIR:-}" ]; then
+		cat "${CI_RETRY_LOGS_DIR}/$1.log" 2>/dev/null || true
+	else
+		curl -sSL -H "Authorization: Bearer ${GH_TOKEN:?GH_TOKEN is required to read job logs}" \
+			"${GITHUB_API_URL:-https://api.github.com}/repos/${GH_REPO:?GH_REPO is required}/actions/jobs/$1/logs" || true
+	fi
+}
+
 if ! jobs=$(read_jobs) || ! jq -e '.jobs | type == "array"' >/dev/null 2>&1 <<<"$jobs"; then
 	echo "error: could not read the jobs of run ${run_id}" >&2
 	exit 2
@@ -69,8 +91,18 @@ while IFS=$'\t' read -r id name; do
 	fi
 done < <(jq -r '.[] | select(.conclusion == "cancelled" and ((.runner_name // "") == "")) | [.id, .name] | @tsv' <<<"$not_passed")
 
+# A failed Windows job that died in Go's runtime (#2694). A here-string, not a pipe into grep -q:
+# under pipefail an early-exiting grep can SIGPIPE the producer and invert the answer (#2290).
+while IFS=$'\t' read -r id name; do
+	[ -n "$id" ] || continue
+	log=$(read_log "$id")
+	if grep -qF "$GO_RUNTIME_CRASH" <<<"$log"; then
+		lost+=("$name")
+	fi
+done < <(jq -r '.[] | select(.conclusion == "failure" and (.name | test("windows"; "i"))) | [.id, .name] | @tsv' <<<"$not_passed")
+
 if [ "${#lost[@]}" -eq 0 ]; then
-	echo "skip: no job was lost to runner capacity"
+	echo "skip: no job was lost to runner capacity or to the Go runtime crash"
 	exit 0
 fi
 

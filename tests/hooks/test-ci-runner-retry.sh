@@ -8,6 +8,10 @@
 #                      superseded. Re-running it would test a stale commit.
 #   genuine-failure    45401845619: a real failure
 #   lost-plus-failure  lost-runner with the ubuntu leg turned into a genuine failure
+#   go-runtime-crash   49546413876 (#2693, 2026-12-15): the Windows leg died in Go's runtime,
+#                      golang/go#81238 (#2694); its log is a trimmed real excerpt
+#   windows-failure-no-crash  the same run with an ordinary test failure in the Windows log
+#   go-crash-plus-failure     the crash, plus the ubuntu leg turned into a genuine failure
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +27,10 @@ pass() { printf '  \033[32mPASS\033[0m  %s\n' "$1"; PASS=$((PASS + 1)); }
 fail() { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAIL=$((FAIL + 1)); }
 
 decide() {
-	CI_RETRY_JOBS_JSON="${FIX}/$1/jobs.json" CI_RETRY_ANNOTATIONS_DIR="${FIX}/$1/annotations" "$DECIDE" 0
+	# Logs always come from the fixture (a missing file reads as an empty log), so no case can reach
+	# the network for a real job's log.
+	CI_RETRY_JOBS_JSON="${FIX}/$1/jobs.json" CI_RETRY_ANNOTATIONS_DIR="${FIX}/$1/annotations" \
+		CI_RETRY_LOGS_DIR="${FIX}/$1/logs" "$DECIDE" 0
 }
 
 expect() { # case, wanted prefix, why
@@ -40,6 +47,9 @@ expect lost-runner "rerun: Test Suite (macos-latest)" "a leg GitHub never starte
 expect superseded "skip:" "a run cancelled by a newer push is not runner capacity"
 expect genuine-failure "skip:" "a real failure needs a person"
 expect lost-plus-failure "skip: genuine failures as well" "a lost leg must not get a real failure re-run with it"
+expect go-runtime-crash "rerun: Test Suite (windows-latest)" "a Windows leg that died in Go's runtime must be retried (#2694)"
+expect windows-failure-no-crash "skip:" "a Windows test failure without the runtime signature is a real failure"
+expect go-crash-plus-failure "skip: genuine failures as well" "the crash must not get a real failure re-run with it"
 
 echo "Testing the workflow wiring..."
 ci_name=$(sed -n 's/^name: *//p' "$CI" | head -1)

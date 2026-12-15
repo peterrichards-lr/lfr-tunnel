@@ -1,0 +1,148 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 152548764419,
+      "name": "Detect Changed Paths",
+      "runner_id": 1000157890,
+      "runner_name": "GitHub Actions 1000157890",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548764966,
+      "name": "Documentation Review Check",
+      "runner_id": 1000157891,
+      "runner_name": "GitHub Actions 1000157891",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548764988,
+      "name": "Lint & Format Check",
+      "runner_id": 1000157892,
+      "runner_name": "GitHub Actions 1000157892",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548765098,
+      "name": "Test Coverage Signal",
+      "runner_id": 1000157893,
+      "runner_name": "GitHub Actions 1000157893",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548903770,
+      "name": "E2E Docker Integration Test",
+      "runner_id": 1000157902,
+      "runner_name": "GitHub Actions 1000157902",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548903841,
+      "name": "Test Suite (ubuntu-latest)",
+      "runner_id": 1000157895,
+      "runner_name": "GitHub Actions 1000157895",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548903842,
+      "name": "Hook Tests",
+      "runner_id": 1000157901,
+      "runner_name": "GitHub Actions 1000157901",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "failure",
+      "id": 152548903894,
+      "name": "Test Suite (windows-latest)",
+      "runner_id": 1000157903,
+      "runner_name": "GitHub Actions 1000157903",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548903971,
+      "name": "E2E Multi-Region Edge Test",
+      "runner_id": 1000157896,
+      "runner_name": "GitHub Actions 1000157896",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548903981,
+      "name": "E2E Playwright UI Test",
+      "runner_id": 1000157899,
+      "runner_name": "GitHub Actions 1000157899",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548904006,
+      "name": "Vulnerability Scan",
+      "runner_id": 1000157897,
+      "runner_name": "GitHub Actions 1000157897",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548904032,
+      "name": "Race Detector",
+      "runner_id": 1000157894,
+      "runner_name": "GitHub Actions 1000157894",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548904044,
+      "name": "Test Suite (macos-latest)",
+      "runner_id": 1000157900,
+      "runner_name": "GitHub Actions 1000157900",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "id": 152548904075,
+      "name": "Documentation Build",
+      "runner_id": 1000157898,
+      "runner_name": "GitHub Actions 1000157898",
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "id": 152548906694,
+      "name": "Shell Lint",
+      "runner_id": null,
+      "runner_name": null,
+      "status": "completed",
+      "steps": []
+    },
+    {
+      "conclusion": "failure",
+      "id": 152558632819,
+      "name": "CI Gate",
+      "runner_id": 1000157956,
+      "runner_name": "GitHub Actions 1000157956",
+      "status": "completed",
+      "steps": []
+    }
+  ]
+}

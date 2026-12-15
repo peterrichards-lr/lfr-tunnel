@@ -75,6 +75,27 @@ interface ReservationsTableProps extends DataTableBag {
   headerAction?: React.ReactNode;
 }
 
+// The badge for a protected reservation, one per mode the Access Control dialog offers (#2696).
+// It used to say "IP Whitelist" for anything that was not passcode-only, which mislabelled OR and
+// AND -- the most protected tunnels -- and it was hard-coded English.
+function accessBadge(
+  mode: string,
+  t: (key: string, fallback: string) => string,
+): string {
+  switch (mode) {
+    case 'passcode':
+      return t('badge_access_passcode', '🔑 Passcode');
+    case 'whitelist':
+      return t('badge_access_whitelist', '🛡 IP Whitelist');
+    case 'or':
+      return t('access_or', '🔑/🛡 Passcode OR Whitelist');
+    case 'and':
+      return t('access_and', '🔒 Passcode AND Whitelist');
+    default:
+      return mode;
+  }
+}
+
 export default function ReservationsTable({
   id,
   title,
@@ -231,9 +252,7 @@ export default function ReservationsTable({
                           </div>
                           {r.access_mode && r.access_mode !== 'public' && (
                             <span className="badge badge-warning text-2xs mt-xs inline-block">
-                              {r.access_mode === 'passcode'
-                                ? '🔑 Passcode'
-                                : '🛡 IP Whitelist'}
+                              {accessBadge(r.access_mode, t)}
                             </span>
                           )}
                         </td>

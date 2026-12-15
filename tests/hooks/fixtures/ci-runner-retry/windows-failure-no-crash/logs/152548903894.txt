@@ -1,0 +1,4 @@
+--- FAIL: TestSomething (0.01s)
+    something_test.go:42: got 1, want 2
+FAIL
+FAIL	lfr-tunnel/pkg/server	12.345s

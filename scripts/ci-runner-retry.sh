@@ -33,7 +33,7 @@
 #
 # Fixtures (tests/hooks/test-ci-runner-retry.sh): CI_RETRY_JOBS_JSON is a file shaped like the
 # API's {"jobs": [...]}, CI_RETRY_ANNOTATIONS_DIR holds <job-id>.json annotation arrays, and
-# CI_RETRY_LOGS_DIR holds <job-id>.log job logs.
+# CI_RETRY_LOGS_DIR holds <job-id>.txt job logs (.txt because *.log is gitignored).
 set -euo pipefail
 
 NOT_ACQUIRED='was not acquired by Runner'
@@ -65,7 +65,7 @@ read_annotations() {
 # sequences, and a job log is full of them, so `gh api .../logs` returns an error instead.
 read_log() {
 	if [ -n "${CI_RETRY_LOGS_DIR:-}" ]; then
-		cat "${CI_RETRY_LOGS_DIR}/$1.log" 2>/dev/null || true
+		cat "${CI_RETRY_LOGS_DIR}/$1.txt" 2>/dev/null || true
 	else
 		curl -sSL -H "Authorization: Bearer ${GH_TOKEN:?GH_TOKEN is required to read job logs}" \
 			"${GITHUB_API_URL:-https://api.github.com}/repos/${GH_REPO:?GH_REPO is required}/actions/jobs/$1/logs" || true

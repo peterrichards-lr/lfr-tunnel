@@ -105,7 +105,7 @@ On Linux, add `--add-host=host.docker.internal:host-gateway` after `docker run -
 | See whether it's connected | `lfr-tunnel -status` |
 | Stop a background tunnel | `lfr-tunnel -stop` |
 | Check your setup before a demo | `lfr-tunnel doctor -subdomain your-name -ports 8080` |
-| Update the client | `lfr-tunnel -upgrade` |
+| Update the client | `lfr-tunnel -upgrade` (older than v1.52.9? re-run the install command instead) |
 
 ## Next steps
 
@@ -120,4 +120,4 @@ On Linux, add `--add-host=host.docker.internal:host-gateway` after `docker run -
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

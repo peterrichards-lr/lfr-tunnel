@@ -371,6 +371,18 @@ This asks the gateway for the latest version and downloads its signed binary, ch
 gateway's minisign-signed checksum list, and replaces the client in place. It falls back to GitHub
 Releases only when the gateway cannot be reached.
 
+> [!WARNING]
+> **On a client older than v1.52.9, reinstall instead of using `-upgrade`.** Check with
+> `lfr-tunnel -version`. An upgrade runs the code of the version being replaced, and before v1.52.9
+> that code staged the new binary in a temp directory, outside the security exclusion, so
+> SentinelOne can quarantine it. The upgrade reports success, and the binary is then gone (#2701).
+> The installer writes straight into `~/liferay/lfr-tunnel/`:
+>
+> * **macOS / Linux:** `curl -fsSL https://tunnel.lfr-demo.se/install.sh | sh`
+> * **Windows (PowerShell):** `irm https://tunnel.lfr-demo.se/install.ps1 | iex`
+>
+> From v1.52.9 on, `-upgrade` downloads in place (#2505) and is safe.
+
 ---
 
 ## Alternative Sharing Providers (ngrok, cloudflared)
@@ -462,4 +474,4 @@ Ngrok is a popular commercial tunnel provider. Note that running raw unsigned ng
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-09* | *Last Reviewed: 2026-12-09*
+*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*

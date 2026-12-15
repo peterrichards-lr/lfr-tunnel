@@ -1,0 +1,26 @@
+2026/12/15 13:08:58 INFO [Session] Visitor session-key rotation scheduled, first run due 2026-12-16T13:08:58Z
+2026/12/15 13:08:58 INFO [i18n] Successfully initialized dynamic i18n engine with 10 locales.
+2026/12/15 13:08:58 INFO [Webhook] Starting webhook queue consumer (polling interval: 10s)
+2026/12/15 13:08:58 INFO [Webhook] Stopping queue consumer worker.
+fatal error: exception dispatched below goroutine stack bottom
+
+goroutine 8158 gp=0x1f993b6543c0 m=3 mp=0x1f993a6d7008 [running]:
+runtime.throw({0x7ff6bbc24d4d?, 0x1f993e6a0401?})
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/panic.go:1229 +0x4d fp=0x1f993b4f0638 sp=0x1f993b4f0608 pc=0x7ff6baf5aa6d
+runtime.sigtrampgo(0x74?, 0x1f993e6a0f94?)
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/signal_windows.go:141 +0x185 fp=0x1f993b4f0698 sp=0x1f993b4f0638 pc=0x7ff6baf3a545
+sigtramp()
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/sys_windows_amd64.s:48 +0xaa fp=0x1f993b4f07a0 sp=0x1f993b4f0698 pc=0x7ff6baf63b0a
+runtime: g 8158: unexpected return pc for sigtramp called from 0x7ffda43d3436
+stack: frame={sp:0x1f993b4f0698, fp:0x1f993b4f07a0} stack=[0x1f993b4f2000,0x1f993b4f4000)
+fatal error: unsafe.Slice: len out of range
+panic during panic
+
+runtime stack:
+runtime.throw({0x7ff6bbbf6c65?, 0xfc?})
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/panic.go:1229 +0x4d fp=0xd01b7ff318 sp=0xd01b7ff2e8 pc=0x7ff6baf5aa6d
+runtime.panicCheck1(0x7ff6baf2488b?, {0x7ff6bbbf6c65, 0x1e})
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/panic.go:59 +0x94 fp=0xd01b7ff338 sp=0xd01b7ff318 pc=0x7ff6baf1ff94
+runtime.panicunsafeslicelen1(0x1f993a6d7008?)
+	C:/hostedtoolcache/windows/go/1.26.12/x64/src/runtime/unsafe.go:101 +0x1f fp=0xd01b7ff360 sp=0xd01b7ff338 pc=0x7ff6baf543ff
+runtime.panicunsafeslicelen()

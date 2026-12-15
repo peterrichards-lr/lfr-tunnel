@@ -1,4 +1,5 @@
-# Re-runs a CI run once when GitHub never gave one of its jobs a runner (#2603).
+# Re-runs a CI run once when GitHub never gave one of its jobs a runner (#2603), or a Windows test
+# job died inside Go's own runtime -- golang/go#81238, CPU-dependent on the runner (#2694).
 #
 # The macOS leg of the required "Test Suite" matrix is sometimes never acquired when GitHub's
 # macOS pool is short: GitHub cancels it after ~15 minutes, the PR is blocked, and nothing was
@@ -24,7 +25,7 @@ permissions:
 
 jobs:
   retry:
-    name: Re-run jobs GitHub never started
+    name: Re-run jobs lost to the runner, not the code
     if: >-
       github.event.workflow_run.run_attempt == 1
       && (github.event.workflow_run.conclusion == 'failure'

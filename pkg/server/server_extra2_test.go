@@ -7,26 +7,9 @@ import (
 	"testing"
 )
 
-func TestHandleVerifyEmail_Failures(t *testing.T) {
-	// Let's create an uninitialized server just to call handlers
-	// It should panic or return 500 quickly, giving us lines
-	s := &Server{}
-	req := httptest.NewRequest("GET", "/verify?token=123", nil)
-	w := httptest.NewRecorder()
-
-	defer func() {
-		_ = recover() //nolint:errcheck
-	}()
-	s.handleVerifyEmail(w, req)
-}
-
-func TestHandleApproveUser_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("GET", "/approve?token=123", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.handleApproveUser(w, req)
-}
+// No test here may recover() a nil-pointer fault on purpose (#2708). On windows/amd64 a
+// recovered hardware exception can corrupt the stack on some Intel CI hosts (golang/go#81238)
+// and crash the whole pkg/server run. Test a handler through a real Server instead.
 
 func TestHandleAdminListTokens_Failures(t *testing.T) {
 	s := &Server{}
@@ -61,46 +44,6 @@ func TestHandleAdminAuditLog_Failures(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/admin/audit", nil)
 	w := httptest.NewRecorder()
 	s.handleAdminAuditLog(w, req, "")
-}
-
-func TestHandleEdgeAuditLog_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("POST", "/edge/audit", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.handleEdgeAuditLog(w, req)
-}
-
-func TestHandleEdgeKick_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("POST", "/edge/kick", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.handleEdgeKick(w, req)
-}
-
-func TestHandleCheckSubdomain_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("POST", "/api/check-subdomain", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.handleCheckSubdomain(w, req)
-}
-
-func TestHandleSetupPage_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("GET", "/setup", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.handleSetupPage(w, req)
-}
-
-func TestServeHTTP_Failures(t *testing.T) {
-	s := &Server{}
-	req := httptest.NewRequest("GET", "/", nil)
-	w := httptest.NewRecorder()
-	defer func() { _ = recover() }() //nolint:errcheck
-	s.ServeHTTP(w, req)
 }
 
 func TestHandleAdminPatchUser_Failures(t *testing.T) {

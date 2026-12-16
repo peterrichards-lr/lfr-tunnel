@@ -49,7 +49,9 @@ set -euo pipefail
 # is now removed last, only once nothing names it, and a failure to remove it is reported.
 # 722 -> 721 by #2560: -preserve-host's LFT_PRESERVE_HOST export moved out of main.go and now
 # logs a failure instead of discarding it.
-CEILING="${LFT_NOLINT_CEILING:-721}"
+# 721 -> 714 by #2708: seven tests recovered a deliberate nil-pointer fault, which is what trips
+# golang/go#81238 on Windows/Intel CI hosts. They asserted nothing and are gone.
+CEILING="${LFT_NOLINT_CEILING:-714}"
 
 count() {
     grep -rho 'nolint:[a-z,]*' --include='*.go' pkg/ cmd/ 2>/dev/null \

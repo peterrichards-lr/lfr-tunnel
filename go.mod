@@ -7,12 +7,12 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.0
 	github.com/aws/aws-sdk-go-v2/service/route53 v1.73.0
-	github.com/aws/aws-sdk-go-v2/service/scheduler v1.27.2
+	github.com/aws/aws-sdk-go-v2/service/scheduler v1.28.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/gogpu/systray v0.3.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
-	github.com/jedisct1/go-minisign v0.0.0-20260527172527-a09352b57a22
+	github.com/jedisct1/go-minisign v0.3.2
 	github.com/jpillora/backoff v1.1.0
 	github.com/jpillora/chisel v1.12.1
 	github.com/mattn/go-isatty v0.0.24

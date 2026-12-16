@@ -24,8 +24,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 h1:x0qO3JZt
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16/go.mod h1:8lRrVGhop7/iHvI4dXzEbar88aruEv1dMSdzoC+noQ0=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.73.0 h1:Zv8+vVhglwIHtwhSkshi1e+S8zResQhphg+scSl5d7c=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.73.0/go.mod h1:ESN88d5omEDCHVFJ+jz01i3w8oYvGVj3lSCYhM6BoL8=
-github.com/aws/aws-sdk-go-v2/service/scheduler v1.27.2 h1:t/AiMaWvgcKntMRqguHPQtAGM7zL+w06Ezt35AOx9+8=
-github.com/aws/aws-sdk-go-v2/service/scheduler v1.27.2/go.mod h1:YxAF1crQ+ga8s//BzBDzznz5zVHH+tynPYLywRsBp/Q=
+github.com/aws/aws-sdk-go-v2/service/scheduler v1.28.1 h1:W1Diak753r0vfoYPGm0/IwDTAgHMNk73sBEY/ZM2LOs=
+github.com/aws/aws-sdk-go-v2/service/scheduler v1.28.1/go.mod h1:tJPPL/1Wtd3KYJkANgrB/p2+k2KUfHKbk0wCJBYHiJk=
 github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 h1:KLnCFWwJU61kKbyd/iNjVmAGGLrDfgNoaK1M2S7Mrpw=
 github.com/aws/aws-sdk-go-v2/service/signin v1.15.0/go.mod h1:3nsTvOqid4yHSqnhz5ltbyH/bcXUjpLp7r+OIllaZuA=
 github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 h1:7pvc0y5rv+mtnHgeN+hFBOOoHQxFsc+gb/3VNpkUbt4=

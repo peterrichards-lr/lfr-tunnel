@@ -2250,7 +2250,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		s.publishTunnelDNS(lease.FullHost, centralTarget)
 		centralURL := s.cfg.CentralURL
 		if centralURL == "" && len(s.cfg.Domains) > 0 {
-			centralURL = "https://tunnel." + s.cfg.Domains[0]
+			centralURL = s.advertisedCentralURL()
 		}
 		s.BroadcastRouteUpdate("add", lease.FullHost, centralURL, "control")
 	}

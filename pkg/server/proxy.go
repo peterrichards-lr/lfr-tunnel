@@ -1299,6 +1299,13 @@ func (p *ProxyHandler) getPortalBaseURL(r *http.Request, host string) string {
 				return fmt.Sprintf("%s://tunnel.%s", scheme, domain)
 			}
 		}
+		// A host outside every configured domain -- a custom domain. On an edge, "tunnel." + its
+		// first domain names no host at all (tunnel.aws-edge-in.lfr-demo.se: two labels under the
+		// zone, outside its certificate), so the page's assets would not load; point at the control
+		// plane instead, as Server.getPortalBaseURL does (#1473, #2711).
+		if cp := strings.TrimSuffix(strings.TrimSpace(p.config.ControlPlaneURL), "/"); cp != "" {
+			return cp
+		}
 		if len(p.config.Domains) > 0 {
 			return fmt.Sprintf("%s://tunnel.%s", scheme, p.config.Domains[0])
 		}

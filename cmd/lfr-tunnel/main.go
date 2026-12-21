@@ -688,7 +688,8 @@ func main() {
 	// Windows cannot deliver a Ctrl+C to a detached process, so -stop asks through a file (#2609).
 	if lifecycleGOOS == goosWindowsName {
 		if path, err := client.TunnelStopRequestPath(stateName); err == nil {
-			startStopRequestWatcher(ctx, path, sigs)
+			// tunnelCtx, so a second stop request can still force the quit during the sign-off.
+			startStopRequestWatcher(tunnelCtx, path, sigs)
 		}
 	}
 	go func() {
@@ -743,7 +744,8 @@ func main() {
 	tuiEnabled := !*noTUI && !*background && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stderr.Fd())
 	var cleanupTUI func()
 	if tuiEnabled {
-		cleanupTUI = client.StartTUIDashboard(ctx, engine, publicURLs)
+		// tunnelCtx: the dashboard shows the shutdown's own messages while it signs off (#2721).
+		cleanupTUI = client.StartTUIDashboard(tunnelCtx, engine, publicURLs)
 	}
 
 	// Bound to the outer ctx rather than a per-session one: this outlives failovers, and
@@ -1209,7 +1211,10 @@ func main() {
 		})
 	}
 
-	if ctx.Err() != nil {
+	// Read once: a stop landing after this point must not turn an error exit into a clean one
+	// that also skips the wait below.
+	stopped := ctx.Err() != nil
+	if stopped {
 		// Stopped: the loop ended at the signal, and the shutdown may still be signing off.
 		// Exiting now would cut that request off mid-flight (#2721).
 		<-shutdownDone
@@ -1219,7 +1224,7 @@ func main() {
 		cleanupTUI()
 	}
 	client.DeleteState(stateName)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !stopped {
 		log.Fatalf("[Client] Tunnel disconnected with error: %v", err)
 	}
 	slog.Info("[Client] Tunnel shutdown completed.")
@@ -2049,6 +2054,21 @@ type registrationFailure struct {
 func (f *registrationFailure) Error() string { return f.err.Error() }
 
 // stoppedFailure is the failure for an attempt the client's own stop ended, or overtook.
+// registrationContext is ctx for a registration request, except that a stop ends it only after
+// registrationStopGrace. Cancelled at once, the request still lands: the gateway's handler does
+// not watch for the client hanging up, so it creates the lease, and the client -- holding only
+// "context canceled" -- has no token to sign off. The release func must be called.
+func registrationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	reg, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopWatch := context.AfterFunc(ctx, func() {
+		time.AfterFunc(registrationStopGrace, cancel)
+	})
+	return reg, func() {
+		stopWatch()
+		cancel()
+	}
+}
+
 func stoppedFailure(ctx context.Context) *registrationFailure {
 	return &registrationFailure{err: fmt.Errorf("the client is stopping: %w", ctx.Err()), stopped: true}
 }
@@ -2069,7 +2089,11 @@ func attemptRegistration(ctx context.Context, cfg *config.ClientConfig, portMapp
 		return nil, missingTokenFailure(cfg)
 	}
 
-	regResp, err := registerTunnelFn(ctx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
+	// Not ctx itself: a stop gives the request registrationStopGrace to finish, so a lease the
+	// gateway is already creating comes back with a token that can be signed off (#2721).
+	regCtx, release := registrationContext(ctx)
+	defer release()
+	regResp, err := registerTunnelFn(regCtx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
 	if ctx.Err() != nil {
 		// Whatever the gateway said, the client is stopping: a failure here is the cancelled
 		// request, and a success arrived after the shutdown had already deregistered, so

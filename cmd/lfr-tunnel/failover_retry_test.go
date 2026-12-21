@@ -91,9 +91,14 @@ func TestReregisterAcrossRegionsDropsASuccessThatArrivesAfterTheStop(t *testing.
 		return &client.RegisterResponse{Status: "success", SessionToken: "tok"}, nil
 	}
 
+	signOffs := recordSignOffs(t)
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
 	if _, ok, refused := reregisterAcrossRegions(ctx, cfg, nil, "sub", nil); ok || refused {
 		t.Errorf("a success after the stop must be dropped as ok=false refused=false, got ok=%v refused=%v", ok, refused)
+	}
+	// Dropped, and signed off: its lease is on the gateway (#2721).
+	if got := signOffs(); len(got) != 1 || got[0].token != "tok" {
+		t.Errorf("the dropped session was not signed off: %v", got)
 	}
 }
 

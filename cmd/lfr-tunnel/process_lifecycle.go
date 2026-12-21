@@ -35,14 +35,20 @@ var stopRequestPoll = 250 * time.Millisecond
 // cover it.
 const deregisterTimeout = 3 * time.Second
 
+// registrationStopGrace is how long a registration already in flight when the client is stopped
+// is allowed to finish (#2721). Cutting it off at once does not stop the gateway: the handler
+// completes and the lease exists, but the client never learns its token and cannot sign it off.
+// Given a moment to answer, the late session is signed off like any other.
+const registrationStopGrace = time.Second
+
 // windowsStopWait is how long -stop gives a Windows tunnel to act on a stop request: one poll,
-// plus the best-effort deregistration, plus margin.
-const windowsStopWait = 6 * time.Second
+// plus an in-flight registration's grace and its sign-off, plus margin.
+const windowsStopWait = 7 * time.Second
 
 // unixStopWait is the same on macOS and Linux, where SIGINT arrives at once so there is no poll.
 // It was 2s, shorter than the deregistration alone, so -stop force-killed every tunnel whose
 // gateway did not answer quickly -- routinely, once failover stopped giving up (#2714).
-const unixStopWait = deregisterTimeout + 2*time.Second
+const unixStopWait = registrationStopGrace + deregisterTimeout + 2*time.Second
 
 // startStopRequestWatcher turns a stop-request file into the same shutdown a Ctrl+C causes. A
 // request left over from an earlier run is removed before it returns, so it cannot stop this one.

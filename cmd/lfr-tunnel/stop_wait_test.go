@@ -16,11 +16,14 @@ import (
 // to wait longer than the deregistration on every platform. On macOS and Linux it waited 2s against
 // a 3s deregistration, and force-killed every tunnel whose gateway was slow to answer (#2714).
 func TestStopWaitsCoverTheDeregistration(t *testing.T) {
-	if unixStopWait <= deregisterTimeout {
-		t.Errorf("-stop waits %s on macOS/Linux, no longer than the %s deregistration it has to outlast", unixStopWait, deregisterTimeout)
+	// A stop can land mid-registration: that request gets registrationStopGrace to answer, and
+	// the session it returns is then signed off (#2721). Both have to fit.
+	stopping := registrationStopGrace + deregisterTimeout
+	if unixStopWait <= stopping {
+		t.Errorf("-stop waits %s on macOS/Linux, no longer than the %s grace plus %s deregistration it has to outlast", unixStopWait, registrationStopGrace, deregisterTimeout)
 	}
-	if windowsStopWait <= stopRequestPoll+deregisterTimeout {
-		t.Errorf("-stop waits %s on Windows, no longer than one %s poll plus the %s deregistration", windowsStopWait, stopRequestPoll, deregisterTimeout)
+	if windowsStopWait <= stopRequestPoll+stopping {
+		t.Errorf("-stop waits %s on Windows, no longer than one %s poll plus the %s grace and %s deregistration", windowsStopWait, stopRequestPoll, registrationStopGrace, deregisterTimeout)
 	}
 	// The comparison above means nothing unless the shutdown really deregisters within
 	// deregisterTimeout, rather than a literal that can drift from it. The deregister lives in

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"lfr-tunnel/pkg/client"
 	"lfr-tunnel/pkg/config"
@@ -182,6 +185,63 @@ func TestARegistrationThatSucceedsAfterTheStopIsSignedOff(t *testing.T) {
 	}
 }
 
+// The case the review of #2721 found the stub above cannot reach: a REAL registration in flight
+// when the stop lands. The gateway finishes it regardless -- its handler does not watch for the
+// client hanging up -- so the lease exists. Cancelled at once, the client is left holding
+// "context canceled" and no token; given registrationStopGrace, it gets the token and signs off.
+func TestARegistrationInFlightAtTheStopIsSignedOff(t *testing.T) {
+	signOffs := recordSignOffs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()                           // the stop lands while the gateway is working
+		time.Sleep(100 * time.Millisecond) // ...and the gateway finishes anyway
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"status":"success","session_token":"in-flight"}`)); err != nil {
+			t.Errorf("writing the registration answer: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
+	start := time.Now()
+	_, failure := attemptRegistration(ctx, cfg, nil, "sub", nil)
+	if failure == nil || !failure.stopped {
+		t.Fatalf("want a stopped failure, got %+v", failure)
+	}
+	if took := time.Since(start); took > registrationStopGrace+time.Second {
+		t.Errorf("the stopped registration took %s; the grace is %s", took.Round(time.Millisecond), registrationStopGrace)
+	}
+	if got := signOffs(); len(got) != 1 || got[0] != (signedOff{srv.URL, "in-flight"}) {
+		t.Errorf("the lease the gateway created after the stop was left behind: signed off %v", got)
+	}
+}
+
+// BOUNDING for the grace: it ends a registration that does not answer in time, rather than
+// waiting out registerTimeout (20s).
+func TestTheRegistrationGraceIsBounded(t *testing.T) {
+	recordSignOffs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-release // a gateway that never answers
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) }) // LIFO: released before Close waits for the handler
+
+	start := time.Now()
+	_, failure := attemptRegistration(ctx, &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}, nil, "sub", nil)
+	if failure == nil || !failure.stopped {
+		t.Fatalf("want a stopped failure, got %+v", failure)
+	}
+	if took := time.Since(start); took > registrationStopGrace+2*time.Second {
+		t.Errorf("a stopped registration against a silent gateway took %s; the grace is %s", took.Round(time.Millisecond), registrationStopGrace)
+	}
+}
+
 // BOUNDING: a registration that fails because of the stop has no lease to sign off.
 func TestARegistrationCancelledByTheStopSignsNothingOff(t *testing.T) {
 	signOffs := recordSignOffs(t)
@@ -219,6 +279,9 @@ func TestMainWiresTheStopBeforeTheSignOff(t *testing.T) {
 	}
 	if !strings.Contains(body, "context.WithCancel(tunnelCtx)") {
 		t.Error("the session's context is no longer derived from tunnelCtx: a stop would close the live tunnel before the gateway is told")
+	}
+	if !strings.Contains(body, "StartTUIDashboard(tunnelCtx") {
+		t.Error("the dashboard stops at the signal again: it freezes, and the shutdown's own messages are never shown")
 	}
 	if !strings.Contains(body, "<-shutdownDone") {
 		t.Error("main no longer waits for the shutdown's sign-off: the process can exit with the deregister still in flight")

@@ -161,3 +161,15 @@ func TestAStoppedFailoverDoesNotCoolTheGatewayDown(t *testing.T) {
 		t.Error("the stop put the gateway on failover cooldown, as if it had failed")
 	}
 }
+
+// Every hook the session loop runs must give way to a stop (#2722). One left on RunHook holds the
+// stop for up to hookTimeout (15s), and -stop kills the client before it signs off.
+func TestSessionLoopHooksHonourTheStop(t *testing.T) {
+	body := funcSource(t, mainSource(t), "func main(")
+	if n := strings.Count(body, "engine.RunHook("); n != 0 {
+		t.Errorf("%d hook call(s) in main() ignore the stop; use engine.RunHookContext(ctx, ...)", n)
+	}
+	if n := strings.Count(body, "engine.RunHookContext(ctx, "); n < 4 {
+		t.Errorf("found %d hook calls bound to the stop; the move path runs stopping, stopped, starting and started", n)
+	}
+}

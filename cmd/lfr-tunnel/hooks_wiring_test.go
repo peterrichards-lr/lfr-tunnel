@@ -45,10 +45,23 @@ func TestSessionLifecycleHooksHaveCallSites(t *testing.T) {
 			return true
 		}
 		sel, ok := call.Fun.(*goast.SelectorExpr)
-		if !ok || sel.Sel.Name != "RunHook" {
+		if !ok {
 			return true
 		}
-		arg, ok := call.Args[0].(*goast.SelectorExpr)
+		// RunHookContext(ctx, event, ...) is the session loop's form since #2722, so the loop's
+		// hooks give way to a stop; RunHook(event, ...) is the same call without one.
+		eventArg := 0
+		switch sel.Sel.Name {
+		case "RunHook":
+		case "RunHookContext":
+			eventArg = 1
+		default:
+			return true
+		}
+		if len(call.Args) <= eventArg {
+			return true
+		}
+		arg, ok := call.Args[eventArg].(*goast.SelectorExpr)
 		if !ok {
 			return true
 		}

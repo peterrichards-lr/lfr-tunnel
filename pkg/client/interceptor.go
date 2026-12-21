@@ -243,7 +243,7 @@ type InterceptorEngine struct {
 	// hookExec is the seam RunHook executes through. Nil means ExecuteHook, i.e. really
 	// run the command; tests substitute a recorder so the wiring can be asserted without
 	// spawning a shell.
-	hookExec func(event, hookCmd string, env map[string]string) error
+	hookExec func(ctx context.Context, event, hookCmd string, env map[string]string) error
 
 	// Latency & Bandwidth Simulation Settings
 	Latency         time.Duration

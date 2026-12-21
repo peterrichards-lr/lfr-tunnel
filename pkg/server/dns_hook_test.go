@@ -388,3 +388,82 @@ func TestDNSPublisher_SerialisesInvocationsForOneName(t *testing.T) {
 		t.Fatalf("hook invocations for one name overlapped (peak %d); the provider can see them out of order", peak)
 	}
 }
+
+// The order an early sign-off produces (#2726): the new gateway's upsert is still running when
+// the OLD gateway's withdrawal arrives. The withdrawal bumped the generation, so the finished
+// upsert used to skip recording itself, published[] kept naming the old gateway, and the old
+// gateway's delete then removed the record the upsert had just written -- the tunnel went dark
+// while the client thought it was healthy.
+func TestDNSPublisher_WithdrawDuringTheNewGatewaysUpsertKeepsTheRecord(t *testing.T) {
+	const name = "peters.lfr-demo.se"
+	hook := &recordingHook{done: make(chan struct{}, 16)}
+	release := make(chan struct{})
+	p := newDNSPublisher("/nonexistent/hook.sh", time.Hour)
+	p.run = func(action string, args ...string) error {
+		err := hook.run(action, args...)
+		if action == "upsert" && len(args) == 2 && args[1] == "in.lfr-demo.se" {
+			<-release // the provider call to the new gateway, still in progress
+		}
+		return err
+	}
+
+	// The tunnel sat on central...
+	p.Publish(name, "tunnel.lfr-demo.se")
+	waitForCall(t, hook)
+	waitForPublished(t, p, name, "tunnel.lfr-demo.se")
+
+	// ...moves to an edge, whose upsert is now running...
+	p.Publish(name, "in.lfr-demo.se")
+	waitForCall(t, hook)
+
+	// ...and the old gateway's withdrawal arrives in the middle of it.
+	p.Withdraw(name, "tunnel.lfr-demo.se")
+	p.mu.Lock()
+	g := p.gen[name]
+	p.mu.Unlock()
+	close(release)
+	waitForPublished(t, p, name, "in.lfr-demo.se")
+
+	// The grace period expiring, by hand.
+	p.withdrawNow(name, "tunnel.lfr-demo.se", g)
+
+	for _, call := range hook.seen() {
+		if call == "delete "+name {
+			t.Fatalf("the old gateway's withdrawal deleted the record the new gateway had just written: %v", hook.seen())
+		}
+	}
+}
+
+// The new gateway's upsert queued behind an earlier one for the same name when the old gateway's
+// withdrawal arrives (#2726). The withdrawal bumped the generation, and the queued upsert used to
+// read that as "superseded" and never run -- the name stayed on the gateway the tunnel had left.
+func TestDNSPublisher_AQueuedUpsertSurvivesTheOldGatewaysWithdrawal(t *testing.T) {
+	const name = "peters.lfr-demo.se"
+	hook := &recordingHook{done: make(chan struct{}, 16)}
+	release := make(chan struct{})
+	p := newDNSPublisher("/nonexistent/hook.sh", time.Hour)
+	p.run = func(action string, args ...string) error {
+		err := hook.run(action, args...)
+		if action == "upsert" && len(args) == 2 && args[1] == "tunnel.lfr-demo.se" {
+			<-release // the earlier provider call, still running
+		}
+		return err
+	}
+
+	p.Publish(name, "tunnel.lfr-demo.se")
+	waitForCall(t, hook)                   // central's upsert is running and holds the name
+	p.Publish(name, "in.lfr-demo.se")      // the edge's upsert queues behind it
+	p.Withdraw(name, "tunnel.lfr-demo.se") // central gives the name up
+	close(release)
+
+	waitForPublished(t, p, name, "in.lfr-demo.se")
+	found := false
+	for _, call := range hook.seen() {
+		if call == "upsert "+name+" in.lfr-demo.se" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the edge's queued upsert never ran: %v", hook.seen())
+	}
+}

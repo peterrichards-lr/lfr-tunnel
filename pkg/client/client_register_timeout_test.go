@@ -109,7 +109,8 @@ func TestRegisterTunnelContextIsCancellable(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error from a cancelled registration")
 	}
-	if !errors.Is(ctx.Err(), context.Canceled) || !strings.Contains(err.Error(), "context canceled") {
+	// Wrapped with %w, so a caller can tell a stop from a timeout ("deadline exceeded").
+	if !errors.Is(err, context.Canceled) {
 		t.Errorf("expected the cancellation to end the call, got: %v", err)
 	}
 	if elapsed > 3*time.Second {

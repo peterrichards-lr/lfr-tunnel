@@ -943,17 +943,19 @@ func main() {
 				// Hold the primary off for a cooldown so the prober does not retry it
 				// immediately, restore the region we were working on, and let the
 				// failover path below re-establish the tunnel.
-				slog.Info(fmt.Sprintf("[Warning] Failback to primary region '%s' failed: %v", primaryRegion, failure.err))
-				engine.LogEvent("warn", "failback_failed", map[string]any{
-					"primary_region": primaryRegion,
-					"staying_on":     fallbackRegion,
-					"error":          failure.err.Error(),
-				})
-				for _, line := range failure.advice {
-					slog.Info(line)
+				if !failure.stopped {
+					slog.Info(fmt.Sprintf("[Warning] Failback to primary region '%s' failed: %v", primaryRegion, failure.err))
+					engine.LogEvent("warn", "failback_failed", map[string]any{
+						"primary_region": primaryRegion,
+						"staying_on":     fallbackRegion,
+						"error":          failure.err.Error(),
+					})
+					for _, line := range failure.advice {
+						slog.Info(line)
+					}
+					slog.Info(fmt.Sprintf("[Client] Staying on region '%s'; will retry the primary later.", fallbackRegion))
+					cooldowns.exclude(primaryServerURL, regionFailoverCooldown)
 				}
-				slog.Info(fmt.Sprintf("[Client] Staying on region '%s'; will retry the primary later.", fallbackRegion))
-				cooldowns.exclude(primaryServerURL, regionFailoverCooldown)
 				cfg.Region, cfg.ServerURL = fallbackRegion, fallbackServerURL
 				failbackReturned = true
 			}
@@ -1021,21 +1023,27 @@ func main() {
 				// put the client back where it was and let the branch below re-establish
 				// the session there. keepRegion is what stops that branch treating the
 				// gateway we never left as the casualty (the #1137 reasoning).
-				slog.Info(fmt.Sprintf("[Warning] Moving to region '%s' failed: %v", target.Region, failure.err))
-				engine.LogEvent("warn", "node_set_move_failed", map[string]any{
-					"to":         target.Region,
-					logFieldURL:  target.URL,
-					"staying_on": fallbackRegion,
-					"error":      failure.err.Error(),
-				})
-				for _, line := range failure.advice {
-					slog.Info(line)
+				if !failure.stopped {
+					slog.Info(fmt.Sprintf("[Warning] Moving to region '%s' failed: %v", target.Region, failure.err))
+					engine.LogEvent("warn", "node_set_move_failed", map[string]any{
+						"to":         target.Region,
+						logFieldURL:  target.URL,
+						"staying_on": fallbackRegion,
+						"error":      failure.err.Error(),
+					})
+					for _, line := range failure.advice {
+						slog.Info(line)
+					}
+					cooldowns.exclude(target.URL, regionFailoverCooldown)
 				}
-				cooldowns.exclude(target.URL, regionFailoverCooldown)
 				cfg.Region, cfg.ServerURL = fallbackRegion, fallbackServerURL
 				failbackReturned = true
 			}
 
+			if ctx.Err() != nil {
+				// Stopping: nothing failed, so none of the failover branch's reporting applies.
+				break
+			}
 			if len(cfg.Regions) > 0 {
 				failedRegion := cfg.Region
 				// Captured before rediscovery reassigns cfg.ServerURL.
@@ -1855,12 +1863,10 @@ func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, port
 
 		regResp, failure := attemptRegistration(ctx, cfg, portMappings, sub, addedHeaders)
 		if failure == nil {
-			if ctx.Err() != nil {
-				// Registered after the stop had already deregistered: carrying on would leave a
-				// lease the shutdown cannot see, and the next start would meet it as a 409.
-				return nil, false, false
-			}
 			return regResp, true, false
+		}
+		if failure.stopped {
+			return nil, false, false
 		}
 
 		// Loud for the first pass, then every tenth attempt, as reregisterSameGateway does: an
@@ -1945,6 +1951,9 @@ func reregisterSameGateway(ctx context.Context, cfg *config.ClientConfig, portMa
 		if failure == nil {
 			return regResp, true
 		}
+		if failure.stopped {
+			return nil, false
+		}
 
 		// Loud for the first few attempts, then every tenth. A gateway that stays down for an
 		// hour should leave evidence in the log without being the only thing in it.
@@ -1987,9 +1996,18 @@ type registrationFailure struct {
 	terminal bool
 	// advice is the operator-facing guidance to print, if any.
 	advice []string
+	// stopped marks an attempt ended by the client being stopped, not by the gateway (#2714).
+	// Callers return without reporting it: the gateway did not fail, and a warning with outage
+	// advice is the last thing a user would read after pressing Ctrl+C.
+	stopped bool
 }
 
 func (f *registrationFailure) Error() string { return f.err.Error() }
+
+// stoppedFailure is the failure for an attempt the client's own stop ended, or overtook.
+func stoppedFailure(ctx context.Context) *registrationFailure {
+	return &registrationFailure{err: fmt.Errorf("the client is stopping: %w", ctx.Err()), stopped: true}
+}
 
 // attemptRegistration performs the registration call and classifies any failure. It
 // never exits the process; callers decide what a failure means in their context. The
@@ -2007,7 +2025,13 @@ func attemptRegistration(ctx context.Context, cfg *config.ClientConfig, portMapp
 		return nil, missingTokenFailure(cfg)
 	}
 
-	regResp, err := client.RegisterTunnelContext(ctx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
+	regResp, err := registerTunnelFn(ctx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
+	if ctx.Err() != nil {
+		// Whatever the gateway said, the client is stopping: a failure here is the cancelled
+		// request, and a success arrived after the shutdown had already deregistered, so
+		// carrying on with it would leave a lease the shutdown cannot see.
+		return nil, stoppedFailure(ctx)
+	}
 	if err != nil {
 		// Only the gateway's token refusal, not every 401. An edge relays central's edge-auth
 		// refusals ("missing edge token", "invalid edge token") with the same status, and those
@@ -2926,6 +2950,9 @@ func saveRegionCache(bestRegion, serverURL string, provisional bool, candidates 
 var (
 	fetchRemoteRegionsFn = fetchRemoteRegions
 	saveRegionCacheFn    = saveRegionCache
+	// registerTunnelFn lets a test place a stop exactly between the gateway's answer and the
+	// check that follows it, which a real round trip can only do by racing (#2714).
+	registerTunnelFn = client.RegisterTunnelContext
 )
 
 // regionFailoverCooldown is how long a region we have just failed away from stays out

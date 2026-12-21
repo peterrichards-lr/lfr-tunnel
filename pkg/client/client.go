@@ -669,7 +669,7 @@ func RegisterTunnelContext(ctx context.Context, serverURL string, authToken stri
 		// The "registration request failed" prefix is load-bearing: attemptRegistration in
 		// cmd/lfr-tunnel classifies this as a retry-elsewhere failure by matching on that
 		// substring, so a different region gets tried. Keep it when adding detail.
-		return nil, fmt.Errorf("registration request failed (%s): %v", parsedURL.Host, err)
+		return nil, fmt.Errorf("registration request failed (%s): %w", parsedURL.Host, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

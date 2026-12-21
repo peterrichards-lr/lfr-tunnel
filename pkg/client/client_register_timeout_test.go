@@ -1,6 +1,8 @@
 package client
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,5 +79,43 @@ func TestRegisterTunnelErrorNamesTheGateway(t *testing.T) {
 	host := strings.TrimPrefix(server.URL, "http://")
 	if !strings.Contains(err.Error(), host) {
 		t.Errorf("expected the error to name the gateway %q, got: %v", host, err)
+	}
+}
+
+// TestRegisterTunnelContextIsCancellable is the regression test for #2714. A client stopped while
+// registering with an unreachable gateway sat out the full registerTimeout, and -stop force-killed
+// it long before that. registerClient keeps its real 20s timeout here, so only cancellation can
+// end the call quickly.
+func TestRegisterTunnelContextIsCancellable(t *testing.T) {
+	blocked := make(chan struct{})
+	arrived := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-blocked
+	}))
+	defer server.Close()
+	defer close(blocked)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-arrived
+		cancel()
+	}()
+
+	start := time.Now()
+	_, err := RegisterTunnelContext(ctx, server.URL, "token", "sub", "", []PortMapping{{LocalPort: 8080}}, 0, "", nil, "linux", "", "")
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("expected an error from a cancelled registration")
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) || !strings.Contains(err.Error(), "context canceled") {
+		t.Errorf("expected the cancellation to end the call, got: %v", err)
+	}
+	if elapsed > 3*time.Second {
+		t.Errorf("cancellation took %v to end the call; it waited for the timeout instead", elapsed)
+	}
+	if !strings.Contains(err.Error(), "registration request failed") {
+		t.Errorf("error must retain the classification prefix, got: %v", err)
 	}
 }

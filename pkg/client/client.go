@@ -613,8 +613,16 @@ const registerTimeout = 20 * time.Second
 // pkg/ and cmd/ that never got it.
 var registerClient = &http.Client{Timeout: registerTimeout}
 
-// RegisterTunnel performs the handshake with the server's registration endpoint.
+// RegisterTunnel performs the handshake with the server's registration endpoint. It cannot be
+// cancelled; see RegisterTunnelContext.
 func RegisterTunnel(serverURL string, authToken string, subdomain string, customDomain string, ports []PortMapping, rateLimit int, basicAuth string, addedHeaders map[string]string, clientOS string, passcode string, whitelistIPs string) (*RegisterResponse, error) {
+	return RegisterTunnelContext(context.Background(), serverURL, authToken, subdomain, customDomain, ports, rateLimit, basicAuth, addedHeaders, clientOS, passcode, whitelistIPs)
+}
+
+// RegisterTunnelContext is RegisterTunnel, abandoned when ctx is cancelled. Without it a client
+// stopped mid-registration sat out registerTimeout (20s) against an unreachable gateway, and
+// -stop force-killed it long before that (#2714).
+func RegisterTunnelContext(ctx context.Context, serverURL string, authToken string, subdomain string, customDomain string, ports []PortMapping, rateLimit int, basicAuth string, addedHeaders map[string]string, clientOS string, passcode string, whitelistIPs string) (*RegisterResponse, error) {
 	// Normalize server URL
 	if !strings.HasPrefix(serverURL, "http") {
 		serverURL = "http://" + serverURL
@@ -651,7 +659,12 @@ func RegisterTunnel(serverURL string, authToken string, subdomain string, custom
 	// registration reports what it is trying rather than printing nothing at all.
 	slog.Info(fmt.Sprintf("[Client] Registering with gateway %s...", parsedURL.Host))
 
-	resp, err := registerClient.Post(registerURL, "application/json", bytes.NewBuffer(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, registerURL, bytes.NewBuffer(payload))
+	if err != nil {
+		return nil, fmt.Errorf("building the registration request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := registerClient.Do(req)
 	if err != nil {
 		// The "registration request failed" prefix is load-bearing: attemptRegistration in
 		// cmd/lfr-tunnel classifies this as a retry-elsewhere failure by matching on that

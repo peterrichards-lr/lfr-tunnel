@@ -383,7 +383,7 @@ func TestAttemptRegistrationClassifiesFailures(t *testing.T) {
 		srv := registrationServer(t, http.StatusBadGateway, `{}`, nil)
 
 		cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-		resp, failure := attemptRegistration(cfg, nil, "sub", nil)
+		resp, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatalf("expected a failure for HTTP 502, got response %+v", resp)
 		}
@@ -400,7 +400,7 @@ func TestAttemptRegistrationClassifiesFailures(t *testing.T) {
 		srv := registrationServer(t, http.StatusBadGateway, `<html>502 Bad Gateway</html>`, nil)
 
 		cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-		_, failure := attemptRegistration(cfg, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatalf("expected a failure for an undecodable 502 body")
 		}
@@ -413,7 +413,7 @@ func TestAttemptRegistrationClassifiesFailures(t *testing.T) {
 		srv := registrationServer(t, http.StatusForbidden, `{"error":"subdomain reserved by another user"}`, nil)
 
 		cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-		_, failure := attemptRegistration(cfg, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatalf("expected a failure for HTTP 403")
 		}
@@ -429,7 +429,7 @@ func TestAttemptRegistrationClassifiesFailures(t *testing.T) {
 		srv := registrationServer(t, http.StatusOK, `{"status":"success","session_token":"tok","subdomain_prefix":"sub"}`, nil)
 
 		cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-		resp, failure := attemptRegistration(cfg, nil, "sub", nil)
+		resp, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure != nil {
 			t.Fatalf("expected success, got failure %v", failure.err)
 		}

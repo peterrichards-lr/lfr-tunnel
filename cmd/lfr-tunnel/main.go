@@ -692,7 +692,7 @@ func main() {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			deregisterCtx, deregisterCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			deregisterCtx, deregisterCancel := context.WithTimeout(context.Background(), deregisterTimeout)
 			defer deregisterCancel()
 			body, err := json.Marshal(map[string]string{"session_token": regResp.SessionToken})
 			if err != nil {
@@ -927,7 +927,7 @@ func main() {
 
 				client.RecordRegionSource(regionvocab.SourceFailback)
 
-				newResp, failure := attemptRegistration(cfg, regPortMappings, sub, engine.AddedHeaders)
+				newResp, failure := attemptRegistration(ctx, cfg, regPortMappings, sub, engine.AddedHeaders)
 				if failure == nil {
 					applySession(newResp, "failback")
 					lastFailbackAt = time.Now()
@@ -983,7 +983,7 @@ func main() {
 					client.RecordRegionSource(regionvocab.SourceFailback)
 				}
 
-				newResp, failure := attemptRegistration(cfg, regPortMappings, sub, engine.AddedHeaders)
+				newResp, failure := attemptRegistration(ctx, cfg, regPortMappings, sub, engine.AddedHeaders)
 				if failure == nil {
 					// The gateway we just left must not pull us straight back. Two separate
 					// mechanisms would: the failback prober, which polls the region elected
@@ -1853,7 +1853,7 @@ func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, port
 		// the audit row was identical to a client that had just launched (#2086).
 		client.RecordRegionSource(regionvocab.SourceFailover)
 
-		regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
+		regResp, failure := attemptRegistration(ctx, cfg, portMappings, sub, addedHeaders)
 		if failure == nil {
 			if ctx.Err() != nil {
 				// Registered after the stop had already deregistered: carrying on would leave a
@@ -1941,7 +1941,7 @@ const sameGatewayRetryCap = 30 * time.Second
 func reregisterSameGateway(ctx context.Context, cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, bool) {
 	backoff := sameGatewayRetryBackoff
 	for attempt := 1; ctx.Err() == nil; attempt++ {
-		regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
+		regResp, failure := attemptRegistration(ctx, cfg, portMappings, sub, addedHeaders)
 		if failure == nil {
 			return regResp, true
 		}
@@ -1996,7 +1996,7 @@ func (f *registrationFailure) Error() string { return f.err.Error() }
 // initial startup registration has nowhere to fall back to and treats everything as
 // fatal, whereas failover and failback are recovery paths that must survive a
 // transient error and keep trying -- see issue #1120.
-func attemptRegistration(cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, *registrationFailure) {
+func attemptRegistration(ctx context.Context, cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, *registrationFailure) {
 	clientOS := runtime.GOOS
 	if client.IsDocker() {
 		clientOS += " (Docker)"
@@ -2007,7 +2007,7 @@ func attemptRegistration(cfg *config.ClientConfig, portMappings []client.PortMap
 		return nil, missingTokenFailure(cfg)
 	}
 
-	regResp, err := client.RegisterTunnel(cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
+	regResp, err := client.RegisterTunnelContext(ctx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
 	if err != nil {
 		// Only the gateway's token refusal, not every 401. An edge relays central's edge-auth
 		// refusals ("missing edge token", "invalid edge token") with the same status, and those
@@ -2595,7 +2595,7 @@ func handleStop(sub string, targetSpecific bool) {
 		slog.Info(fmt.Sprintf("[Client] Stopping background tunnel for subdomain '%s' (PID: %d)...\n", s, pid))
 		// Windows cannot send another process a Ctrl+C, so the tunnel is asked through its
 		// stop-request file and given time to deregister (#2609). Elsewhere, SIGINT does it.
-		budget := 2 * time.Second
+		budget := unixStopWait
 		if lifecycleGOOS == goosWindowsName {
 			budget = windowsStopWait
 			if err := requestStop(s); err != nil {

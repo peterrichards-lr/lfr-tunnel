@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestUnauthorizedAdviceForATokenLDMPassedIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.ServerURL = srv.URL
-		_, failure := attemptRegistration(cfg, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatal("expected a failure for HTTP 401")
 		}

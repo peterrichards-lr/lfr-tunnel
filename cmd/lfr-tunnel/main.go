@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -560,8 +559,14 @@ func main() {
 		fmt.Printf("[Client] Requested IP whitelist (%s)\n", cfg.WhitelistIPs)
 	}
 
+	// Two lifetimes, deliberately separate (#2721). ctx ends the moment a stop is requested, so no
+	// election, registration, failback or move starts -- or is applied -- after it. tunnelCtx is
+	// the live tunnel's, and ends only once the gateway has been told the session is over:
+	// "notify the gateway before closing the tunnel", as the shutdown below has always done.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	tunnelCtx, cancelTunnel := context.WithCancel(context.Background())
+	defer cancelTunnel()
 
 	regResp, registeredSub := performRegistrationHandshake(cfg, portMappings, sub, engine.AddedHeaders)
 	// The name actually registered: the user's reserved one when the machine's name was refused
@@ -672,17 +677,29 @@ func main() {
 	}
 
 	// 6. Run Client and wait for signals
+	//
+	// The one record of which session to sign off, shared with the session loop (#2721).
+	session := newCurrentSession(cfg.ServerURL, regResp.SessionToken, cancel)
+	// Closed once the shutdown has finished signing off. The session loop now stops at the
+	// signal rather than after the deregister, so main must wait for this before it exits.
+	shutdownDone := make(chan struct{})
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	// Windows cannot deliver a Ctrl+C to a detached process, so -stop asks through a file (#2609).
 	if lifecycleGOOS == goosWindowsName {
 		if path, err := client.TunnelStopRequestPath(stateName); err == nil {
-			startStopRequestWatcher(ctx, path, sigs)
+			// tunnelCtx, so a second stop request can still force the quit during the sign-off.
+			startStopRequestWatcher(tunnelCtx, path, sigs)
 		}
 	}
 	go func() {
 		<-sigs
 		slog.Info("[Client] Shutdown signal received, notifying gateway before closing tunnel... (press Ctrl+C again to force quit immediately)")
+
+		// Stop the session loop FIRST, then take the session to sign off, both under the lock
+		// applySession commits through. A failover that finishes now is refused and signs its
+		// own session off, rather than being committed behind the deregister's back (#2721).
+		serverURL, token, _ := session.beginStop()
 
 		// Proactively tell the gateway we're disconnecting so it cleans up our lease (and
 		// runs any vanity domain hook removal) right away, instead of waiting for its
@@ -694,22 +711,7 @@ func main() {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			deregisterCtx, deregisterCancel := context.WithTimeout(context.Background(), deregisterTimeout)
-			defer deregisterCancel()
-			body, err := json.Marshal(map[string]string{"session_token": regResp.SessionToken})
-			if err != nil {
-				return
-			}
-			req, err := http.NewRequestWithContext(deregisterCtx, http.MethodPost, strings.TrimRight(cfg.ServerURL, "/")+"/api/deregister", bytes.NewReader(body))
-			if err != nil {
-				return
-			}
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				return
-			}
-			resp.Body.Close() //nolint:errcheck
+			deregisterSessionFn(serverURL, token)
 		}()
 
 		select {
@@ -717,7 +719,8 @@ func main() {
 		case <-sigs:
 			slog.Info("[Client] Second shutdown signal received, force quitting...")
 		}
-		cancel()
+		cancelTunnel()
+		close(shutdownDone)
 	}()
 
 	// Set lease status and subdomains info on engine
@@ -741,7 +744,8 @@ func main() {
 	tuiEnabled := !*noTUI && !*background && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stderr.Fd())
 	var cleanupTUI func()
 	if tuiEnabled {
-		cleanupTUI = client.StartTUIDashboard(ctx, engine, publicURLs)
+		// tunnelCtx: the dashboard shows the shutdown's own messages while it signs off (#2721).
+		cleanupTUI = client.StartTUIDashboard(tunnelCtx, engine, publicURLs)
 	}
 
 	// Bound to the outer ctx rather than a per-session one: this outlives failovers, and
@@ -759,7 +763,13 @@ func main() {
 
 	// applySession commits a successful re-registration to every place the
 	// current endpoint is recorded.
-	applySession := func(newResp *client.RegisterResponse, what string) {
+	//
+	// It returns false when a stop has begun: the session was not applied, it has already been
+	// signed off, and the caller must leave the loop (#2721).
+	applySession := func(newResp *client.RegisterResponse, what string) bool {
+		if !session.commit(cfg.ServerURL, newResp.SessionToken) {
+			return false
+		}
 		regResp = newResp
 		rewriteRemotes(regResp, portMap)
 		publicURLs = printAndCollectPublicURLs(cfg, regResp, portMappings, subHost)
@@ -787,6 +797,7 @@ func main() {
 		engine.RunHook(client.HookStarted, map[string]string{
 			"LFT_FAILOVER_REGION": cfg.Region,
 		})
+		return true
 	}
 
 	for ctx.Err() == nil {
@@ -798,7 +809,9 @@ func main() {
 		// by the other route, not a session that fails to recover.
 		engine.SetFailoverAvailable(!isExplicitServer && len(cfg.Regions) > 0)
 
-		clientCtx, cancelClient := context.WithCancel(ctx)
+		// From tunnelCtx, not ctx: a stop must not close the live tunnel before the gateway has
+		// been told (#2721).
+		clientCtx, cancelClient := context.WithCancel(tunnelCtx)
 		// The TARGET's ports, from the un-mutated copy -- not portMappings, whose LocalPort
 		// was rewritten to the interceptor's dynamic port a few hundred lines above (#2270).
 		//
@@ -931,7 +944,9 @@ func main() {
 
 				newResp, failure := attemptRegistration(ctx, cfg, regPortMappings, sub, engine.AddedHeaders)
 				if failure == nil {
-					applySession(newResp, "failback")
+					if !applySession(newResp, "failback") {
+						break
+					}
 					lastFailbackAt = time.Now()
 					slog.Info(fmt.Sprintf("[Client] Successfully failed back to primary region '%s' (%s)", cfg.Region, cfg.ServerURL))
 					engine.LogEvent("info", "failback", map[string]any{
@@ -1010,7 +1025,9 @@ func main() {
 					if cerr := client.ClearRegionCacheFile(); cerr != nil {
 						slog.Info(fmt.Sprintf("[Warning] Could not clear the cached region election after moving: %v", cerr))
 					}
-					applySession(newResp, "node set change")
+					if !applySession(newResp, "node set change") {
+						break
+					}
 					slog.Info(fmt.Sprintf("[Client] Moved to region '%s' (%s) after the available gateways changed.", cfg.Region, cfg.ServerURL))
 					engine.LogEvent("info", "node_set_move", map[string]any{
 						logFieldFrom:   fallbackRegion,
@@ -1089,7 +1106,9 @@ func main() {
 
 				newResp, ok, refused := reregisterAcrossRegions(ctx, cfg, regPortMappings, sub, engine.AddedHeaders)
 				if ok {
-					applySession(newResp, "failover")
+					if !applySession(newResp, "failover") {
+						break
+					}
 					if keepRegion {
 						slog.Info(fmt.Sprintf("[Client] Session re-established on region '%s' (%s)", cfg.Region, cfg.ServerURL))
 					} else {
@@ -1182,7 +1201,9 @@ func main() {
 		if !ok {
 			break
 		}
-		applySession(newResp, "reconnect")
+		if !applySession(newResp, "reconnect") {
+			break
+		}
 		slog.Info(fmt.Sprintf("[Client] Session re-established on '%s' (%s).", cfg.Region, cfg.ServerURL))
 		engine.LogEvent("info", "reconnected", map[string]any{
 			logFieldRegion: cfg.Region,
@@ -1190,11 +1211,20 @@ func main() {
 		})
 	}
 
+	// Read once: a stop landing after this point must not turn an error exit into a clean one
+	// that also skips the wait below.
+	stopped := ctx.Err() != nil
+	if stopped {
+		// Stopped: the loop ended at the signal, and the shutdown may still be signing off.
+		// Exiting now would cut that request off mid-flight (#2721).
+		<-shutdownDone
+	}
+
 	if cleanupTUI != nil {
 		cleanupTUI()
 	}
 	client.DeleteState(stateName)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !stopped {
 		log.Fatalf("[Client] Tunnel disconnected with error: %v", err)
 	}
 	slog.Info("[Client] Tunnel shutdown completed.")
@@ -2024,6 +2054,21 @@ type registrationFailure struct {
 func (f *registrationFailure) Error() string { return f.err.Error() }
 
 // stoppedFailure is the failure for an attempt the client's own stop ended, or overtook.
+// registrationContext is ctx for a registration request, except that a stop ends it only after
+// registrationStopGrace. Cancelled at once, the request still lands: the gateway's handler does
+// not watch for the client hanging up, so it creates the lease, and the client -- holding only
+// "context canceled" -- has no token to sign off. The release func must be called.
+func registrationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	reg, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopWatch := context.AfterFunc(ctx, func() {
+		time.AfterFunc(registrationStopGrace, cancel)
+	})
+	return reg, func() {
+		stopWatch()
+		cancel()
+	}
+}
+
 func stoppedFailure(ctx context.Context) *registrationFailure {
 	return &registrationFailure{err: fmt.Errorf("the client is stopping: %w", ctx.Err()), stopped: true}
 }
@@ -2044,11 +2089,19 @@ func attemptRegistration(ctx context.Context, cfg *config.ClientConfig, portMapp
 		return nil, missingTokenFailure(cfg)
 	}
 
-	regResp, err := registerTunnelFn(ctx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
+	// Not ctx itself: a stop gives the request registrationStopGrace to finish, so a lease the
+	// gateway is already creating comes back with a token that can be signed off (#2721).
+	regCtx, release := registrationContext(ctx)
+	defer release()
+	regResp, err := registerTunnelFn(regCtx, cfg.ServerURL, cfg.AuthToken, sub, cfg.CustomDomain, portMappings, cfg.RateLimit, cfg.BasicAuth, addedHeaders, clientOS, cfg.Passcode, cfg.WhitelistIPs)
 	if ctx.Err() != nil {
 		// Whatever the gateway said, the client is stopping: a failure here is the cancelled
 		// request, and a success arrived after the shutdown had already deregistered, so
-		// carrying on with it would leave a lease the shutdown cannot see.
+		// carrying on with it would leave a lease the shutdown cannot see. So it is signed off
+		// here instead of being left for the gateway's orphan sweep (#2721).
+		if err == nil && regResp != nil {
+			deregisterSessionFn(cfg.ServerURL, regResp.SessionToken)
+		}
 		return nil, stoppedFailure(ctx)
 	}
 	if err != nil {

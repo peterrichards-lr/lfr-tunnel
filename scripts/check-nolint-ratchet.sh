@@ -51,7 +51,7 @@ set -euo pipefail
 # logs a failure instead of discarding it.
 # 721 -> 714 by #2708: seven tests recovered a deliberate nil-pointer fault, which is what trips
 # golang/go#81238 on Windows/Intel CI hosts. They asserted nothing and are gone.
-CEILING="${LFT_NOLINT_CEILING:-714}"
+CEILING="${LFT_NOLINT_CEILING:-713}"
 
 count() {
     grep -rho 'nolint:[a-z,]*' --include='*.go' pkg/ cmd/ 2>/dev/null \

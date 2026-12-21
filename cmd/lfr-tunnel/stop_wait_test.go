@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,19 @@ func TestStopWaitsCoverTheDeregistration(t *testing.T) {
 		t.Errorf("-stop waits %s on Windows, no longer than one %s poll plus the %s deregistration", windowsStopWait, stopRequestPoll, deregisterTimeout)
 	}
 	// The comparison above means nothing unless the shutdown really deregisters within
-	// deregisterTimeout, rather than a literal that can drift from it.
+	// deregisterTimeout, rather than a literal that can drift from it. The deregister lives in
+	// deregisterSession since #2721, and the shutdown must go through it.
+	src, err := os.ReadFile("current_session.go")
+	if err != nil {
+		t.Fatalf("reading current_session.go: %v", err)
+	}
+	body := funcSource(t, string(src), "func deregisterSession(")
 	want := "context.WithTimeout(context.Background(), deregisterTimeout)"
-	if n := strings.Count(mainSource(t), want); n != 1 {
-		t.Errorf("expected the shutdown's deregistration to be bounded by %s exactly once in main.go, found %d", want, n)
+	if n := strings.Count(body, want); n != 1 {
+		t.Errorf("expected deregisterSession to be bounded by %s exactly once, found %d", want, n)
+	}
+	if !strings.Contains(funcSource(t, mainSource(t), "func main("), "deregisterSessionFn(serverURL, token)") {
+		t.Error("the shutdown no longer signs off through deregisterSessionFn, so the bound above does not cover it")
 	}
 }
 

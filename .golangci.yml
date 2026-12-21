@@ -434,7 +434,8 @@ linters:
         # By design, verified individually rather than assumed:
         - G402 # InsecureSkipVerify -- all 4 sites are gated on the documented
                # insecure_skip_verify config key; an operator opt-in, not a hardcoded bypass
-        - G404 # math/rand -- used to shuffle domain order for load balancing, not for secrets
+        - G404 # math/rand -- shuffles domain order for load balancing and jitters the client's
+               # failover backoff (#2710); neither is a secret
         - G505 # crypto/sha1 -- TOTP is HMAC-SHA1 by RFC 6238; the algorithm is mandated
         - G101 # "hardcoded credentials" -- constant *names* in pkg/config/metadata.go
         - G117 # tokens in marshalled structs -- these are the API's response bodies

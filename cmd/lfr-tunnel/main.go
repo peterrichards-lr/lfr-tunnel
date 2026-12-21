@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -1854,6 +1855,11 @@ func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, port
 
 		regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
 		if failure == nil {
+			if ctx.Err() != nil {
+				// Registered after the stop had already deregistered: carrying on would leave a
+				// lease the shutdown cannot see, and the next start would meet it as a 409.
+				return nil, false, false
+			}
 			return regResp, true, false
 		}
 
@@ -1885,16 +1891,30 @@ func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, port
 		select {
 		case <-ctx.Done():
 			return nil, false, false
-		case <-time.After(backoff):
+		case <-time.After(jitterFailoverBackoff(backoff)):
 		}
-		if backoff < sameGatewayRetryCap {
-			backoff *= 2
-			if backoff > sameGatewayRetryCap {
-				backoff = sameGatewayRetryCap
-			}
-		}
+		backoff = nextFailoverBackoff(backoff)
 	}
 	return nil, false, false
+}
+
+// nextFailoverBackoff doubles the pause between failover attempts, up to sameGatewayRetryCap.
+func nextFailoverBackoff(b time.Duration) time.Duration {
+	if b *= 2; b > sameGatewayRetryCap {
+		return sameGatewayRetryCap
+	}
+	return b
+}
+
+// jitterFailoverBackoff spreads a pause by up to 20% either way. Every client on a gateway loses
+// it at the same instant, and with failover no longer giving up (#2710) identical schedules would
+// keep them arriving at the next gateway together, round after round.
+func jitterFailoverBackoff(b time.Duration) time.Duration {
+	spread := int64(b) / 5
+	if spread <= 0 {
+		return b
+	}
+	return b - time.Duration(spread) + time.Duration(rand.Int64N(2*spread+1))
 }
 
 // sameGatewayRetryBackoff is the first pause between same-gateway re-registration attempts,
@@ -1911,12 +1931,11 @@ const sameGatewayRetryCap = 30 * time.Second
 // exponential backoff until it succeeds, until the failure is one no retry can fix, or until
 // the client is stopped.
 //
-// Unbounded attempts, which reregisterAcrossRegions deliberately is not -- and the difference
-// is the whole reason this function exists separately. That one is bounded because giving up
-// there hands control to the next candidate region; this one only ever runs for a client that
-// has no next candidate (pinned with -server, or no region list), so "give up" means "stay
-// offline until a human notices". It cannot starve failover, because it is only reachable on
-// the branch where failover is impossible by construction (#1946).
+// Unbounded attempts, because giving up means "stay offline until a human notices" (#1946).
+// reregisterAcrossRegions is unbounded for the same reason since #2710; the difference between
+// the two is that one re-elects a region each round and this one never does. This only ever runs
+// for a client that has no other candidate (pinned with -server, or no region list), and it is
+// only reachable on the branch where failover is impossible by construction.
 //
 // cfg.Region and cfg.ServerURL are never touched. This is a reconnect, not a failover.
 func reregisterSameGateway(ctx context.Context, cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, bool) {
@@ -2067,6 +2086,21 @@ func attemptRegistration(cfg *config.ClientConfig, portMappings []client.PortMap
 			}
 		}
 
+		// Another account holds the custom domain. Every gateway checks the same reservation, and
+		// it lapses on a scale of days, so this is a refusal rather than something to retry every
+		// 30s now that failover does not give up (#2710).
+		if regErr, ok := err.(*client.RegistrationError); ok && regErr.StatusCode == http.StatusConflict &&
+			(regErr.Message == gatewayDomainReservedByAnother || regErr.Message == gatewayDomainQuarantined) {
+			return nil, &registrationFailure{
+				err:      err,
+				terminal: true,
+				advice: []string{
+					fmt.Sprintf("[Client] The custom domain '%s' is held by another account, so no gateway will accept it.", cfg.CustomDomain),
+					"[Client] Choose a different domain, or ask an administrator to release it.",
+				},
+			}
+		}
+
 		errStr := err.Error()
 		if strings.Contains(errStr, "registration request failed") ||
 			strings.Contains(errStr, "gateway error (5") ||
@@ -2188,6 +2222,14 @@ const gatewayTokenRefusal = "unauthorized"
 // at all (#2347). Held in step with the server's tokenStoreUnavailableMessage by
 // TestGatewayTokenStoreMessageMatchesTheServer.
 const gatewayTokenStoreUnavailable = "the gateway could not check your token just now; retry in a moment"
+
+// gatewayDomainReservedByAnother and gatewayDomainQuarantined are the messages of the gateway's
+// 409s for a custom domain another account holds (handleRegister). Held in step with the server
+// by TestGatewayDomainRefusalsMatchTheServer.
+const (
+	gatewayDomainReservedByAnother = "Domain is reserved by another user"
+	gatewayDomainQuarantined       = "Domain is currently in quarantine"
+)
 
 // unauthorizedFailure describes the gateway refusing the user's token (#2342).
 //

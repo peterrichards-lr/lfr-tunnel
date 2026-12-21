@@ -566,24 +566,32 @@ func TestReregisterAcrossRegionsOutlivesAnOutageOfEveryRegion(t *testing.T) {
 	}
 }
 
-// Retrying without a limit must still end when the client is stopped, and must not be reported
-// as a refusal (which would print advice for a problem the user does not have).
+// Retrying without a limit must still end when the client is stopped -- promptly, from inside
+// the pause between attempts, which is where an outage spends nearly all its time -- and must not
+// be reported as a refusal. The pause is an hour so that only an interruptible wait can pass.
 func TestReregisterAcrossRegionsStopsWhenTheClientStops(t *testing.T) {
 	resetCooldowns(t)
-	shortenBackoff(t)
+	orig := failoverRetryBackoff
+	failoverRetryBackoff = time.Hour
+	t.Cleanup(func() { failoverRetryBackoff = orig })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var hits int32
+	firstAttempt := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/healthz" {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		if atomic.AddInt32(&hits, 1) == 6 {
-			cancel() // the user stops the client mid-outage
+		if atomic.AddInt32(&hits, 1) == 1 {
+			close(firstAttempt)
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
+		if _, err := w.Write([]byte(`{"status":"error","error":"bad gateway"}`)); err != nil {
+			t.Errorf("writing the 502 body: %v", err)
+		}
 	}))
 	t.Cleanup(srv.Close)
 
@@ -602,16 +610,20 @@ func TestReregisterAcrossRegionsStopsWhenTheClientStops(t *testing.T) {
 		out <- result{ok, refused}
 	}()
 
+	<-firstAttempt
+	time.Sleep(50 * time.Millisecond) // into the hour-long pause
+	cancel()
+
 	select {
 	case r := <-out:
 		if r.ok || r.refused {
 			t.Errorf("a stopped client must return ok=false refused=false, got ok=%v refused=%v", r.ok, r.refused)
 		}
-		if got := atomic.LoadInt32(&hits); got != 6 {
-			t.Errorf("expected no attempt after the stop (6 in all), got %d", got)
+		if got := atomic.LoadInt32(&hits); got != 1 {
+			t.Errorf("expected no attempt after the stop, got %d in all", got)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("failover kept retrying after the client was stopped")
+	case <-time.After(5 * time.Second):
+		t.Fatal("failover did not notice the stop during its pause between attempts")
 	}
 }
 

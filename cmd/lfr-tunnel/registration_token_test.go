@@ -291,7 +291,7 @@ func TestReregisterAcrossRegionsStopsOnUnauthorized(t *testing.T) {
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-	_, ok, refused := reregisterAcrossRegions(cfg, nil, "sub", nil)
+	_, ok, refused := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil)
 	if ok {
 		t.Fatal("a 401 cannot succeed on another region")
 	}
@@ -377,7 +377,7 @@ func TestFailoverMovesPastAnEdgeAuthRefusal(t *testing.T) {
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: badSrv.URL, AuthToken: "t"}
-	resp, ok, refused := reregisterAcrossRegions(cfg, nil, "sub", nil)
+	resp, ok, refused := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil)
 	if got := atomic.LoadInt32(&badHits); got != 1 {
 		t.Fatalf("the misconfigured edge must be tried once and then set aside, got %d attempts", got)
 	}

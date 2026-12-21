@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"lfr-tunnel/pkg/client"
 	"lfr-tunnel/pkg/config"
@@ -458,7 +459,7 @@ func TestReregisterAcrossRegionsMovesOn(t *testing.T) {
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: badSrv.URL, AuthToken: "t"}
-	resp, ok, _ := reregisterAcrossRegions(cfg, nil, "sub", nil)
+	resp, ok, _ := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil)
 	if !ok {
 		t.Fatalf("expected registration to succeed on the healthy region")
 	}
@@ -492,7 +493,7 @@ func TestReregisterAcrossRegionsStopsOnTerminal(t *testing.T) {
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-	_, ok, refused := reregisterAcrossRegions(cfg, nil, "sub", nil)
+	_, ok, refused := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil)
 	if ok {
 		t.Fatalf("expected a terminal 403 to abort the failover")
 	}
@@ -504,14 +505,43 @@ func TestReregisterAcrossRegionsStopsOnTerminal(t *testing.T) {
 	}
 }
 
-// TestReregisterAcrossRegionsGivesUpCleanly covers the total-outage case: every region
-// failing must return false rather than exiting the process or looping forever.
-func TestReregisterAcrossRegionsGivesUpCleanly(t *testing.T) {
+// failingThenHealthy is a gateway whose first `failures` registrations answer 502 and every one
+// after that succeeds -- an outage across every region that later ends.
+func failingThenHealthy(t *testing.T, failures int32, hits *int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if atomic.AddInt32(hits, 1) <= failures {
+			w.WriteHeader(http.StatusBadGateway)
+			if _, err := w.Write([]byte(`{}`)); err != nil {
+				t.Errorf("writing the 502 body: %v", err)
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write([]byte(`{"status":"success","session_token":"tok","subdomain_prefix":"sub"}`)); err != nil {
+			t.Errorf("writing the registration response: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// An outage across every region used to end the client after four attempts (~9s), and a share
+// stayed offline for two days until someone restarted it (#2710). Every candidate failing must
+// now start another round, re-electing each time, until a gateway accepts the tunnel.
+func TestReregisterAcrossRegionsOutlivesAnOutageOfEveryRegion(t *testing.T) {
 	resetCooldowns(t)
 	shortenBackoff(t)
 
+	// Twice the old budget, so a bounded loop cannot reach the success by luck.
+	const failures = 8
 	var hits int32
-	srv := registrationServer(t, http.StatusBadGateway, `{}`, &hits)
+	srv := failingThenHealthy(t, failures, &hits)
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
@@ -521,15 +551,67 @@ func TestReregisterAcrossRegionsGivesUpCleanly(t *testing.T) {
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
-	_, ok, refused := reregisterAcrossRegions(cfg, nil, "sub", nil)
-	if ok {
-		t.Fatalf("expected failure when every region is unhealthy")
+	resp, ok, refused := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil)
+	if !ok {
+		t.Fatalf("failover gave up after %d attempts; it must keep retrying until a gateway answers", atomic.LoadInt32(&hits))
 	}
 	if refused {
-		t.Error("an outage is not a refusal: every region failing must not be reported as refused")
+		t.Error("an outage is not a refusal")
 	}
-	if got := atomic.LoadInt32(&hits); got != maxFailoverAttempts {
-		t.Errorf("expected exactly %d attempts before giving up, got %d", maxFailoverAttempts, got)
+	if resp.SessionToken != "tok" {
+		t.Errorf("expected the recovered gateway's session, got %+v", resp)
+	}
+	if got := atomic.LoadInt32(&hits); got != failures+1 {
+		t.Errorf("expected %d attempts (every failure, then the success), got %d", failures+1, got)
+	}
+}
+
+// Retrying without a limit must still end when the client is stopped, and must not be reported
+// as a refusal (which would print advice for a problem the user does not have).
+func TestReregisterAcrossRegionsStopsWhenTheClientStops(t *testing.T) {
+	resetCooldowns(t)
+	shortenBackoff(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if atomic.AddInt32(&hits, 1) == 6 {
+			cancel() // the user stops the client mid-outage
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(srv.Close)
+
+	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
+	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
+	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+		c.Regions = map[string]string{"a": srv.URL, "b": srv.URL}
+	}
+	saveRegionCacheFn = func(string, string, bool, []string) {}
+
+	type result struct{ ok, refused bool }
+	out := make(chan result, 1)
+	go func() {
+		cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
+		_, ok, refused := reregisterAcrossRegions(ctx, cfg, nil, "sub", nil)
+		out <- result{ok, refused}
+	}()
+
+	select {
+	case r := <-out:
+		if r.ok || r.refused {
+			t.Errorf("a stopped client must return ok=false refused=false, got ok=%v refused=%v", r.ok, r.refused)
+		}
+		if got := atomic.LoadInt32(&hits); got != 6 {
+			t.Errorf("expected no attempt after the stop (6 in all), got %d", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("failover kept retrying after the client was stopped")
 	}
 }
 

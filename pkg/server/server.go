@@ -766,7 +766,7 @@ func NewServer(cfg *config.ServerConfig) (*Server, error) {
 		return nil, err
 	}
 
-	srv.registry.OnLeaseCleanup = func(lease *TunnelLease) {
+	srv.registry.OnLeaseCleanup = func(lease *TunnelLease, still LeaseStillServed) {
 		// CleanLease holds the registry write lock across this callback, which is what makes
 		// touching the watermarks here safe -- and TakeByteDeltas unsafe to call from it.
 		bytesIn := atomic.LoadUint64(&lease.BytesIn)
@@ -807,7 +807,11 @@ func NewServer(cfg *config.ServerConfig) (*Server, error) {
 				srv.metrics.Queue(m)
 			}
 		}
-		if srv.proxyHandler != nil {
+		// A client that re-registered on this gateway before this session was cleaned up still
+		// holds what is listed in still: releasing it on this session's behalf dropped the live
+		// tunnel from central, withdrew its DNS and removed its route fleet-wide -- for 6h48m on
+		// 2026-12-16 (#2729). The bytes above are this session's and are always recorded.
+		if srv.proxyHandler != nil && !still.Host {
 			srv.proxyHandler.RemoveRateLimiter(lease.FullHost)
 		}
 		// Deliberately NOT firing the vanity domain hook's "remove" action here (#1010):
@@ -823,14 +827,16 @@ func NewServer(cfg *config.ServerConfig) (*Server, error) {
 		// custom domain reservation (handleDeleteReservation) -- the tunnel disconnecting
 		// doesn't mean the domain is being given up; the external DNS/CNAME still points here
 		// regardless, and reconnecting should just resume using what's already provisioned.
-		if srv.cfg.ControlPlaneURL != "" {
+		if srv.cfg.ControlPlaneURL != "" && !still.Subdomain {
 			go srv.notifyControlPlaneDeregister(lease.UserID, lease.SubdomainPrefix)
 		}
 		// Unlike the vanity hook above, withdrawing DNS on a transient disconnect is safe to
 		// start here: it only schedules a delete, which abandons itself if the name is
 		// claimed again within the grace period. Reconnecting or moving gateways therefore
 		// costs nothing, while a tunnel that really has gone stops advertising a dead node.
-		srv.withdrawTunnelDNS(lease.FullHost, srv.dnsTargetForCentral())
+		if !still.Host {
+			srv.withdrawTunnelDNS(lease.FullHost, srv.dnsTargetForCentral())
+		}
 		srv.BroadcastTelemetry()
 	}
 

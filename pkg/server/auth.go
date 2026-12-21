@@ -355,11 +355,14 @@ func isValidSubdomainIn(sub string, reserved map[string]bool) bool {
 // Registry manages the mapping between subdomains, dynamic ports, and Chisel credentials.
 type Registry struct {
 	sync.RWMutex
-	leases         map[string]*TunnelLease   // Key: FullHost -> Lease
-	sessionLeases  map[string][]*TunnelLease // Key: SessionToken -> list of leases
-	usedPorts      map[int]bool
-	chiselServer   *chserver.Server
-	OnLeaseCleanup func(*TunnelLease)
+	leases        map[string]*TunnelLease   // Key: FullHost -> Lease
+	sessionLeases map[string][]*TunnelLease // Key: SessionToken -> list of leases
+	usedPorts     map[int]bool
+	chiselServer  *chserver.Server
+	// OnLeaseCleanup runs for each lease CleanLease removes, with the registry lock held. still
+	// says what of it another session on this gateway goes on serving -- a client that
+	// re-registered here before the old session was cleaned up (#2729).
+	OnLeaseCleanup func(lease *TunnelLease, still LeaseStillServed)
 
 	// nodeID identifies the gateway this registry belongs to, and is stamped on every
 	// lease it creates. It used to be the constant "control" regardless of which gateway
@@ -909,7 +912,7 @@ func (r *Registry) CleanLease(sessionToken string) {
 
 	for _, lease := range leases {
 		if r.OnLeaseCleanup != nil {
-			r.OnLeaseCleanup(lease)
+			r.OnLeaseCleanup(lease, r.stillServed(sessionToken, lease))
 		}
 
 		// r.leases is keyed by host, so a re-registration for the same subdomain
@@ -936,6 +939,49 @@ func (r *Registry) CleanLease(sessionToken string) {
 	delete(r.sessionLeases, sessionToken)
 	r.rememberCleanedSession(sessionToken)
 	r.chiselServer.DeleteUser(sessionToken)
+}
+
+// LeaseStillServed says what of a lease being cleaned up another session on this gateway goes on
+// serving, so the cleanup releases only what is really gone (#2729).
+type LeaseStillServed struct {
+	// Host: the lease's host now routes to another session, so its DNS name and rate limiter
+	// are that session's.
+	Host bool
+	// Subdomain: another session serves this user's subdomain here, so central's lease record
+	// for (subdomain, this node) -- one per pair -- is that session's, and must not be dropped.
+	Subdomain bool
+}
+
+// stillServed works out LeaseStillServed from the routing table. Caller holds the registry lock.
+//
+// Register replaces a host's routing entry but leaves the old session in sessionLeases, so a
+// client that re-registers here before its old session is swept has two sessions: the sweep
+// then cleans the old one up while the new one is live. Telling central the subdomain was
+// released dropped the live tunnel -- its DNS was withdrawn and every gateway removed its route
+// while the edge kept serving it. Seen in production on 2026-12-16 for 6h48m (#2729).
+//
+// Judged by who OWNS the routing entries (r.leases), not by which sessions are still listed in
+// sessionLeases: a superseded session stays listed until it is swept, and judging by the list
+// made the LIVE session's own cleanup (a stop, a kick) look superseded by that stale entry, so
+// its release waited on the sweep -- indefinitely if the old port had been handed to another
+// tunnel. A subdomain-less lease (a single custom domain) is matched on its host, so two custom
+// domains of one user are not mistaken for each other.
+func (r *Registry) stillServed(sessionToken string, lease *TunnelLease) LeaseStillServed {
+	var s LeaseStillServed
+	if cur, ok := r.leases[lease.FullHost]; ok && cur.SessionToken != sessionToken {
+		s.Host = true
+	}
+	for host, o := range r.leases {
+		if o.SessionToken == sessionToken || o.UserID != lease.UserID || o.SubdomainPrefix != lease.SubdomainPrefix {
+			continue
+		}
+		if lease.SubdomainPrefix == "" && host != lease.FullHost {
+			continue
+		}
+		s.Subdomain = true
+		break
+	}
+	return s
 }
 
 // StartCleanupRoutine periodically checks leases and garbage-collects offline tunnels.

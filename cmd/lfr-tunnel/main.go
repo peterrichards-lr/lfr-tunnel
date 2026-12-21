@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -1076,7 +1077,7 @@ func main() {
 				// alias (issue #1166).
 				excludeFailedRegion(cfg, primaryRegionsMap, failedURL, keepRegion, plannedMove)
 
-				newResp, ok, refused := reregisterAcrossRegions(cfg, regPortMappings, sub, engine.AddedHeaders)
+				newResp, ok, refused := reregisterAcrossRegions(ctx, cfg, regPortMappings, sub, engine.AddedHeaders)
 				if ok {
 					applySession(newResp, "failover")
 					if keepRegion {
@@ -1110,10 +1111,15 @@ func main() {
 					break
 				}
 
-				slog.Info("[Error] Failover exhausted every candidate region without a successful registration.")
+				if ctx.Err() != nil {
+					// The client is being stopped; the shutdown path reports that itself.
+					break
+				}
+				// Reached only with no gateway at all to try: failures are retried until the
+				// client is stopped (#2710).
+				slog.Info("[Error] Failover found no gateway to register with.")
 				engine.LogEvent("error", "failover_exhausted", map[string]any{
 					logFieldFailedRegion: failedRegion,
-					"attempts":           maxFailoverAttempts,
 				})
 				break
 			}
@@ -1564,10 +1570,13 @@ func newClientEngine(cfg *config.ClientConfig, portMappings []client.PortMapping
 	return engine
 }
 
-// maxFailoverAttempts bounds how many regions a single failover will try before
-// giving up, so an outage affecting every edge terminates with one clear message
-// instead of spinning.
-const maxFailoverAttempts = 4
+// failoverLoudAttempts is how many failover attempts are each logged in full -- roughly one
+// pass over the gateways -- before logging drops to every tenth attempt. It used to be the
+// limit: after four failures (~9s) the client gave up and exited, and a share stayed offline
+// for two days until someone restarted it by hand (#2710). Failover now retries until it
+// registers, until a failure no gateway can fix, or until the client is stopped -- the same
+// contract reregisterSameGateway already had for the same reason.
+const failoverLoudAttempts = 4
 
 // failbackEvictionWindow is how soon after a failback an eviction is taken as evidence
 // that the primary cannot actually carry the session, rather than as an unrelated fault.
@@ -1816,12 +1825,16 @@ func sortedRegionNames(regions map[string]string) []string {
 
 // reregisterAcrossRegions re-elects a region and registers on it, moving on to the
 // next-best region when a registration fails for a reason another region could
-// satisfy. Returns false only when every candidate has been tried, or when the failure
-// is one no region can fix -- and refused tells those two apart, because they are reported
-// differently: one is an outage, the other is the user's to resolve (#2342).
-func reregisterAcrossRegions(cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (resp *client.RegisterResponse, ok bool, refused bool) {
+// satisfy, and starting over -- re-electing from a fresh region list -- once every one has
+// failed. The backoff doubles to sameGatewayRetryCap and stays there (#2710).
+//
+// Returns false only when the failure is one no region can fix (refused), when ctx is
+// cancelled because the client is stopping, or when there is no gateway at all to try.
+// refused tells the first apart from the others, because it is reported differently: it is
+// the user's to resolve, not an outage (#2342).
+func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (resp *client.RegisterResponse, ok bool, refused bool) {
 	backoff := failoverRetryBackoff
-	for attempt := 1; attempt <= maxFailoverAttempts; attempt++ {
+	for attempt := 1; ctx.Err() == nil; attempt++ {
 		cfg.Region = ""
 		resolveServerURL(cfg, false)
 		if cfg.Region == "" && len(cfg.Regions) > 0 {
@@ -1842,13 +1855,22 @@ func reregisterAcrossRegions(cfg *config.ClientConfig, portMappings []client.Por
 
 		regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
 		if failure == nil {
+			if ctx.Err() != nil {
+				// Registered after the stop had already deregistered: carrying on would leave a
+				// lease the shutdown cannot see, and the next start would meet it as a 409.
+				return nil, false, false
+			}
 			return regResp, true, false
 		}
 
-		slog.Info(fmt.Sprintf("[Warning] Registration on region '%s' failed (attempt %d/%d): %v",
-			cfg.Region, attempt, maxFailoverAttempts, failure.err))
-		for _, line := range failure.advice {
-			slog.Info(line)
+		// Loud for the first pass, then every tenth attempt, as reregisterSameGateway does: an
+		// outage that lasts hours should leave evidence in the log without being all of it.
+		if attempt <= failoverLoudAttempts || attempt%10 == 0 {
+			slog.Info(fmt.Sprintf("[Warning] Registration on region '%s' failed (attempt %d): %v",
+				cfg.Region, attempt, failure.err))
+			for _, line := range failure.advice {
+				slog.Info(line)
+			}
 		}
 
 		if failure.terminal {
@@ -1861,12 +1883,38 @@ func reregisterAcrossRegions(cfg *config.ClientConfig, portMappings []client.Por
 		// region every time and the retries would all hit the same broken gateway.
 		cooldowns.exclude(cfg.ServerURL, regionFailoverCooldown)
 
-		if attempt < maxFailoverAttempts {
-			time.Sleep(backoff)
-			backoff *= 2
+		if attempt == failoverLoudAttempts {
+			slog.Info(fmt.Sprintf("[Warning] No gateway has accepted the tunnel yet. Still retrying, at most every %s, "+
+				"until one does or the client is stopped.", sameGatewayRetryCap))
 		}
+
+		select {
+		case <-ctx.Done():
+			return nil, false, false
+		case <-time.After(jitterFailoverBackoff(backoff)):
+		}
+		backoff = nextFailoverBackoff(backoff)
 	}
 	return nil, false, false
+}
+
+// nextFailoverBackoff doubles the pause between failover attempts, up to sameGatewayRetryCap.
+func nextFailoverBackoff(b time.Duration) time.Duration {
+	if b *= 2; b > sameGatewayRetryCap {
+		return sameGatewayRetryCap
+	}
+	return b
+}
+
+// jitterFailoverBackoff spreads a pause by up to 20% either way. Every client on a gateway loses
+// it at the same instant, and with failover no longer giving up (#2710) identical schedules would
+// keep them arriving at the next gateway together, round after round.
+func jitterFailoverBackoff(b time.Duration) time.Duration {
+	spread := int64(b) / 5
+	if spread <= 0 {
+		return b
+	}
+	return b - time.Duration(spread) + time.Duration(rand.Int64N(2*spread+1))
 }
 
 // sameGatewayRetryBackoff is the first pause between same-gateway re-registration attempts,
@@ -1883,12 +1931,11 @@ const sameGatewayRetryCap = 30 * time.Second
 // exponential backoff until it succeeds, until the failure is one no retry can fix, or until
 // the client is stopped.
 //
-// Unbounded attempts, which reregisterAcrossRegions deliberately is not -- and the difference
-// is the whole reason this function exists separately. That one is bounded because giving up
-// there hands control to the next candidate region; this one only ever runs for a client that
-// has no next candidate (pinned with -server, or no region list), so "give up" means "stay
-// offline until a human notices". It cannot starve failover, because it is only reachable on
-// the branch where failover is impossible by construction (#1946).
+// Unbounded attempts, because giving up means "stay offline until a human notices" (#1946).
+// reregisterAcrossRegions is unbounded for the same reason since #2710; the difference between
+// the two is that one re-elects a region each round and this one never does. This only ever runs
+// for a client that has no other candidate (pinned with -server, or no region list), and it is
+// only reachable on the branch where failover is impossible by construction.
 //
 // cfg.Region and cfg.ServerURL are never touched. This is a reconnect, not a failover.
 func reregisterSameGateway(ctx context.Context, cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, bool) {
@@ -2039,6 +2086,21 @@ func attemptRegistration(cfg *config.ClientConfig, portMappings []client.PortMap
 			}
 		}
 
+		// Another account holds the custom domain. Every gateway checks the same reservation, and
+		// it lapses on a scale of days, so this is a refusal rather than something to retry every
+		// 30s now that failover does not give up (#2710).
+		if regErr, ok := err.(*client.RegistrationError); ok && regErr.StatusCode == http.StatusConflict &&
+			(regErr.Message == gatewayDomainReservedByAnother || regErr.Message == gatewayDomainQuarantined) {
+			return nil, &registrationFailure{
+				err:      err,
+				terminal: true,
+				advice: []string{
+					fmt.Sprintf("[Client] The custom domain '%s' is held by another account, so no gateway will accept it.", cfg.CustomDomain),
+					"[Client] Choose a different domain, or ask an administrator to release it.",
+				},
+			}
+		}
+
 		errStr := err.Error()
 		if strings.Contains(errStr, "registration request failed") ||
 			strings.Contains(errStr, "gateway error (5") ||
@@ -2160,6 +2222,14 @@ const gatewayTokenRefusal = "unauthorized"
 // at all (#2347). Held in step with the server's tokenStoreUnavailableMessage by
 // TestGatewayTokenStoreMessageMatchesTheServer.
 const gatewayTokenStoreUnavailable = "the gateway could not check your token just now; retry in a moment"
+
+// gatewayDomainReservedByAnother and gatewayDomainQuarantined are the messages of the gateway's
+// 409s for a custom domain another account holds (handleRegister). Held in step with the server
+// by TestGatewayDomainRefusalsMatchTheServer.
+const (
+	gatewayDomainReservedByAnother = "Domain is reserved by another user"
+	gatewayDomainQuarantined       = "Domain is currently in quarantine"
+)
 
 // unauthorizedFailure describes the gateway refusing the user's token (#2342).
 //

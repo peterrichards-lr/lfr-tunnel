@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -60,7 +61,7 @@ func failoverWithNoAnswers(t *testing.T, regions map[string]string, discovery st
 	saveRegionCacheFn = func(string, string, bool, []string) {}
 
 	cfg := &config.ClientConfig{ServerURL: discovery, AuthToken: "t"}
-	if _, ok, _ := reregisterAcrossRegions(cfg, nil, "sub", nil); !ok {
+	if _, ok, _ := reregisterAcrossRegions(context.Background(), cfg, nil, "sub", nil); !ok {
 		t.Fatal("the failover did not register anywhere; every gateway here accepts a registration")
 	}
 	return cfg

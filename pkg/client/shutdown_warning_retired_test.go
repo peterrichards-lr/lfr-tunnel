@@ -193,11 +193,16 @@ func TestApplySessionRetiresTheWarningBeforeFiringStarted(t *testing.T) {
 			if regionEndpointAt < 0 {
 				regionEndpointAt = int(call.Pos())
 			}
-		case "RunHook":
-			if startedHookAt >= 0 || len(call.Args) == 0 {
+		case "RunHook", "RunHookContext":
+			// RunHookContext(ctx, event, ...) carries the event second (#2722).
+			eventArg := 0
+			if sel.Sel.Name == "RunHookContext" {
+				eventArg = 1
+			}
+			if startedHookAt >= 0 || len(call.Args) <= eventArg {
 				return true
 			}
-			if arg, ok := call.Args[0].(*goast.SelectorExpr); ok && arg.Sel.Name == "HookStarted" {
+			if arg, ok := call.Args[eventArg].(*goast.SelectorExpr); ok && arg.Sel.Name == "HookStarted" {
 				startedHookAt = int(call.Pos())
 			}
 		}

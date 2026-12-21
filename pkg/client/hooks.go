@@ -40,16 +40,40 @@ var hookTimeout = 15 * time.Second
 // output pipes -- and a hook that backgrounds a child inheriting stdout leaves those pipes
 // open after their parent is dead, so cmd.Wait blocks forever. WaitDelay force-closes them
 // (see exec.Cmd.WaitDelay), which is what actually makes "bounded at 15s" true.
-var hookWaitDelay = 5 * time.Second
+//
+// One second, not the five it was (#2722). CommandContext kills only the shell, so a script
+// hook whose own children (curl, sleep, a second script) are still running holds the pipes
+// open, and a stop ended such a hook only after this whole delay -- most of the six seconds
+// -stop allows before it force-kills the client. Output a killed hook writes after that is not
+// worth holding a stop for.
+var hookWaitDelay = 1 * time.Second
 
 // ExecuteHook runs a user-configured lifecycle hook command with contextual environment variables.
 // A 15-second timeout safeguard is enforced to prevent hanging scripts from blocking connection loops.
 func ExecuteHook(event string, hookCmd string, env map[string]string) error {
+	return ExecuteHookContext(context.Background(), event, hookCmd, env)
+}
+
+// ExecuteHookContext is ExecuteHook bounded by parent as well as by hookTimeout (#2722).
+//
+// The session loop runs its hooks synchronously, by design (#1708), so a hook in progress when
+// the user stops the client used to hold the stop for up to hookTimeout -- and the loop then
+// started the next one. -stop force-kills after a few seconds, so the client died before it
+// could sign off from its gateway. Now a stop ends a running hook the way the timeout does, and
+// a hook is not started at all once parent is done.
+//
+// Neither is a hook failure. The transition the hook observes was abandoned, not failed, so the
+// result is nil and nothing is reported as client_hook_failed.
+func ExecuteHookContext(parent context.Context, event string, hookCmd string, env map[string]string) error {
 	if strings.TrimSpace(hookCmd) == "" {
 		return nil
 	}
+	if parent.Err() != nil {
+		slog.Info(fmt.Sprintf("[Client Hook] Not running the %s hook: the client is stopping.", event))
+		return nil
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
+	ctx, cancel := context.WithTimeout(parent, hookTimeout)
 	defer cancel()
 
 	slog.Info(fmt.Sprintf("[Client Hook] Executing %s hook: %s...", event, hookCmd))
@@ -66,6 +90,10 @@ func ExecuteHook(event string, hookCmd string, env map[string]string) error {
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if parent.Err() != nil {
+			slog.Info(fmt.Sprintf("[Client Hook] Ended the %s hook early: the client is stopping.", event))
+			return nil
+		}
 		if ctx.Err() == context.DeadlineExceeded {
 			slog.Info(fmt.Sprintf("[Client Hook Error] %s hook timed out after %s: %s", event, hookTimeout, hookCmd))
 			return fmt.Errorf("%s hook timed out after %s", event, hookTimeout)
@@ -131,6 +159,15 @@ func (e *InterceptorEngine) SetHooks(h config.ClientHooksConfig) {
 // gets the same set of variables. extra overrides the defaults for the values only the
 // caller knows.
 func (e *InterceptorEngine) RunHook(event string, extra map[string]string) {
+	e.RunHookContext(context.Background(), event, extra)
+}
+
+// RunHookContext is RunHook for the session loop, whose hooks must give way to a stop (#2722):
+// once ctx is done no hook starts, and one already running is ended. See ExecuteHookContext.
+func (e *InterceptorEngine) RunHookContext(ctx context.Context, event string, extra map[string]string) {
+	if ctx.Err() != nil {
+		return
+	}
 	e.mu.RLock()
 	hookCmd := hookCommandFor(e.hooks, event)
 	env := map[string]string{
@@ -149,9 +186,9 @@ func (e *InterceptorEngine) RunHook(event string, extra map[string]string) {
 		env[k] = v
 	}
 	if runner == nil {
-		runner = ExecuteHook
+		runner = ExecuteHookContext
 	}
-	if err := runner(event, hookCmd, env); err != nil {
+	if err := runner(ctx, event, hookCmd, env); err != nil {
 		// Recorded, not returned. The transition has already been decided, so there is
 		// nothing here to abort -- but a hook that quietly fails every failover is worth
 		// finding in error-<subdomain>.log next to the failover it belongs to.

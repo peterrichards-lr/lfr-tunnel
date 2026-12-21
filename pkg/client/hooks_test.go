@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -138,7 +139,7 @@ func newHookRecorder() *hookRecorder {
 	return &hookRecorder{fired: make(chan hookCall, 8)}
 }
 
-func (r *hookRecorder) run(event, hookCmd string, env map[string]string) error {
+func (r *hookRecorder) run(_ context.Context, event, hookCmd string, env map[string]string) error {
 	call := hookCall{event: event, hookCmd: hookCmd, env: env}
 	r.mu.Lock()
 	r.calls = append(r.calls, call)
@@ -347,5 +348,75 @@ func TestRunHook_ShutdownContextCarriesThroughTheMove(t *testing.T) {
 	}
 	if stopping.env["LFT_SECONDS_REMAINING"] == "0" {
 		t.Errorf("LFT_SECONDS_REMAINING should count down to the announced stop, got %q", stopping.env["LFT_SECONDS_REMAINING"])
+	}
+}
+
+// #2722: a hook running when the client is stopped held the stop for up to hookTimeout, and
+// -stop force-killed the client before it could sign off. A stop now ends it like the timeout
+// does -- and is not a hook failure: the transition was abandoned, not failed.
+func TestExecuteHookContext_StopEndsARunningHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /bin/sh and sleep")
+	}
+	defer shortenHookBounds(t, 5*time.Second, 200*time.Millisecond)()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	err := ExecuteHookContext(ctx, HookStopped, "sleep 30", nil)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("a stop at 100ms ended the hook after %s; it ran on to the %s timeout", took.Round(time.Millisecond), hookTimeout)
+	}
+	if err != nil {
+		t.Errorf("a hook ended by the stop was reported as failing: %v", err)
+	}
+}
+
+// The session loop runs stopped and then starting. Once the client is stopping, the second must
+// not start at all -- it would hold the stop for another hookTimeout.
+func TestRunHookContext_NoHookStartsOnceStopped(t *testing.T) {
+	e, rec := engineWithRecorder(t, config.ClientHooksConfig{Stopped: "on-stopped.sh", Starting: "on-starting.sh"})
+	ctx, cancel := context.WithCancel(context.Background())
+
+	e.RunHookContext(ctx, HookStopped, nil)
+	cancel()
+	e.RunHookContext(ctx, HookStarting, nil)
+
+	if got := rec.events(); len(got) != 1 || got[0] != HookStopped {
+		t.Errorf("hooks run = %v, want only %q: no hook may start once the client is stopping", got, HookStopped)
+	}
+}
+
+// BOUNDING: RunHook, for callers outside the session loop, is unaffected.
+func TestRunHook_StillRunsWithoutAStopContext(t *testing.T) {
+	e, rec := engineWithRecorder(t, config.ClientHooksConfig{Started: "on-started.sh"})
+	e.RunHook(HookStarted, nil)
+	if got := rec.events(); len(got) != 1 {
+		t.Errorf("RunHook ran %v, want the started hook", got)
+	}
+}
+
+// The production shape the test above cannot see: it shortens hookWaitDelay, and `sleep 30` is
+// exec'd by the shell, so killing the shell kills the hook. A script that forks its own children
+// leaves them holding the output pipes after the shell is killed, and the stop then waits out
+// the real hookWaitDelay. That must stay well inside -stop's force-kill bound (#2722).
+func TestExecuteHookContext_StopEndsAForkingHookPromptly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /bin/sh and sleep")
+	}
+	defer shortenHookBounds(t, 10*time.Second, hookWaitDelay)() // the REAL wait delay
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	// Short sleeps: the backgrounded one outlives the test by this long.
+	err := ExecuteHookContext(ctx, HookStarted, "sleep 4 & sleep 4", nil)
+	if took := time.Since(start); took > 2500*time.Millisecond {
+		t.Errorf("a stop at 100ms ended a forking hook after %s (hookWaitDelay %s); -stop force-kills soon after", took.Round(time.Millisecond), hookWaitDelay)
+	}
+	if err != nil {
+		t.Errorf("a hook ended by the stop was reported as failing: %v", err)
 	}
 }

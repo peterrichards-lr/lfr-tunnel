@@ -794,7 +794,7 @@ func main() {
 		// The one place both a failback and a failover land, so `started` fires
 		// once per re-established session however it was reached, and only after
 		// the new endpoint is recorded everywhere (#1708).
-		engine.RunHook(client.HookStarted, map[string]string{
+		engine.RunHookContext(ctx, client.HookStarted, map[string]string{
 			"LFT_FAILOVER_REGION": cfg.Region,
 		})
 		return true
@@ -849,7 +849,7 @@ func main() {
 		// what "right before tearing down the old tunnel" means (#1708).
 		movingOn := ctx.Err() == nil && !isExplicitServer
 		if movingOn {
-			engine.RunHook(client.HookStopping, nil)
+			engine.RunHookContext(ctx, client.HookStopping, nil)
 		}
 
 		cancelClient()
@@ -862,8 +862,8 @@ func main() {
 			// The old tunnel is down and its session context is cancelled; the move has
 			// not started yet. Fired in this order and synchronously, so a hook can rely
 			// on stopped having completed before starting begins (#1708).
-			engine.RunHook(client.HookStopped, nil)
-			engine.RunHook(client.HookStarting, nil)
+			engine.RunHookContext(ctx, client.HookStopped, nil)
+			engine.RunHookContext(ctx, client.HookStarting, nil)
 
 			// Set when a failback attempt failed and put us back on the region we were
 			// already serving from. That region did not fail -- the session was
@@ -1184,8 +1184,8 @@ func main() {
 		// on purpose -- it means "right before we tear the tunnel down", and nothing
 		// announced this stop in advance (#1708).
 		if isExplicitServer {
-			engine.RunHook(client.HookStopped, nil)
-			engine.RunHook(client.HookStarting, nil)
+			engine.RunHookContext(ctx, client.HookStopped, nil)
+			engine.RunHookContext(ctx, client.HookStarting, nil)
 		}
 
 		leaseLost := engine.ConsumeLeaseLost()

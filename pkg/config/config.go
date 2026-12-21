@@ -348,10 +348,11 @@ type ServerConfig struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	PortalURL      string   `yaml:"portal_url"`
 	// CentralURL is how the control plane advertises itself to clients in the region map.
-	// Empty keeps the historical construction, "https://tunnel." + the first configured
-	// domain, which assumes both the scheme and the hostname prefix (#1286). Set it when
-	// either is untrue -- a control plane at gateway.example.com, or one behind a proxy
-	// terminating TLS elsewhere, otherwise hands clients a URL that does not answer.
+	// Empty falls back to ControlPlaneURL on an edge (#2711), and otherwise to the historical
+	// construction, "https://tunnel." + the first configured domain, which assumes both the
+	// scheme and the hostname prefix (#1286). Set it when either is untrue -- a control plane
+	// at gateway.example.com, or one behind a proxy terminating TLS elsewhere, otherwise hands
+	// clients a URL that does not answer.
 	CentralURL      string           `yaml:"central_url"`
 	ControlPlaneURL string           `yaml:"control_plane_url"`
 	EdgeToken       string           `yaml:"edge_token"`

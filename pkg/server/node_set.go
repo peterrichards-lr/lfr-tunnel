@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sort"
+	"strings"
 
 	"lfr-tunnel/pkg/regionvocab"
 )
@@ -55,8 +56,8 @@ const nodeSetFingerprintLen = 12
 // or, on a node holding no roster of its own, echoes the fingerprint central pushed down.
 //
 // The no-roster case is not a corner: an EDGE holds no roster. Measured against production, an
-// edge answers /api/version with `regions` naming only itself under the central aliases and an
-// empty `regions_unavailable`, because s.edgeNodes() is empty there. An edge therefore cannot
+// edge answers /api/version with `regions` holding only the central aliases and an empty
+// `regions_unavailable`, because s.edgeNodes() is empty there. An edge therefore cannot
 // work the topology out from what it can see, and it must not try -- a fingerprint derived from
 // an edge's own view would be stable while the real roster changed underneath it, which is worse
 // than silence because the client would trust it.
@@ -111,14 +112,7 @@ func (s *Server) nodeSetFingerprint() string {
 func (s *Server) advertisedRegions() (regions, unavailable map[string]string) {
 	regions = make(map[string]string)
 	if len(s.cfg.Domains) > 0 {
-		// Configured verbatim where set, because the construction below assumes both
-		// the scheme and the hostname prefix. A deployment that is neither https nor
-		// tunnel.<domain> was handed a URL that does not answer, and clients failing
-		// over to it retried every attempt against the same dead address (#1286).
-		centralURL := s.cfg.CentralURL
-		if centralURL == "" {
-			centralURL = "https://tunnel." + s.cfg.Domains[0]
-		}
+		centralURL := s.advertisedCentralURL()
 		// Derived from the declared vocabulary, not written out here (#1919).
 		// These two names and the survivor of them have to agree with what the
 		// analytics matches central's sessions against; when they were written
@@ -147,4 +141,28 @@ func (s *Server) advertisedRegions() (regions, unavailable map[string]string) {
 	}
 	s.edgeClientsMu.RUnlock()
 	return regions, unavailable
+}
+
+// advertisedCentralURL is the address published under the central aliases. Callers ensure
+// cfg.Domains is non-empty.
+//
+//  1. central_url, verbatim, where set: the construction in (3) assumes both the scheme and the
+//     hostname prefix, and a deployment that is neither https nor tunnel.<domain> was handed a URL
+//     that does not answer, so clients failing over to it retried the same dead address (#1286).
+//  2. control_plane_url, on an EDGE. The aliases name the control plane, and an edge's own domain
+//     is already a subdomain, so (3) produced tunnel.aws-edge-in.lfr-demo.se: two labels under
+//     the zone, outside the *.lfr-demo.se certificate, and the edge's retired pre-rename name to
+//     boot. Every client that fetched the region list from an edge and elected 'central' or 'eu'
+//     failed TLS on each attempt (#2711) -- the same derivation #1473 removed from the portal
+//     link, and the same precedence ssoCanonicalBase uses.
+//  3. "https://tunnel." + the first domain, which is right only on central, where that domain is
+//     the apex.
+func (s *Server) advertisedCentralURL() string {
+	if s.cfg.CentralURL != "" {
+		return s.cfg.CentralURL
+	}
+	if cp := strings.TrimSuffix(strings.TrimSpace(s.cfg.ControlPlaneURL), "/"); cp != "" {
+		return cp
+	}
+	return "https://tunnel." + s.cfg.Domains[0]
 }

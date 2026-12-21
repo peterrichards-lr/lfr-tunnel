@@ -9,6 +9,11 @@ tunnel_domains:
 http_bind_addr: "0.0.0.0:8090"
 db_path: ""
 control_plane_url: "http://lfr-tunneld-control:8080"
+# What this edge advertises to clients under the central aliases (#2711). Without it the edge
+# would hand clients control_plane_url, which here is an internal address that bypasses nginx;
+# in production the two are the same public name, which is what this restores. The value is the
+# central_url the control plane advertises for itself in server-config-control.yaml.
+central_url: "http://tunnel.lfr-demo.local"
 # Derives node_id "edge-us" via edgeNodeIDFromToken (token minus its last "-" segment),
 # matching the production naming that central strips to the region alias "us" (#1254).
 edge_token: "edge-us-token"

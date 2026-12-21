@@ -1,5 +1,14 @@
 [
   {
+    "version": "v1.52.22",
+    "release_date": "2026-12-21",
+    "features": [
+      "Stopping a tunnel while it is reconnecting to another gateway now takes effect straight away, instead of waiting for the reconnect attempt in progress to time out.",
+      "A tunnel stopped in the middle of a reconnect no longer leaves its new connection registered on the gateway, so restarting it straight away with the same custom domain no longer fails with \"already taken\".",
+      "A slow lifecycle hook no longer holds up stopping the tunnel. Stopping now ends a hook that is still running, and no further hook starts."
+    ]
+  },
+  {
     "version": "v1.52.21",
     "release_date": "2026-12-21",
     "features": [
@@ -36,14 +45,6 @@
       "When a tunnel started by LDM is refused, or its token is about to expire, the message now says that LDM passed the token in and gives the command to remove LDM's saved copy, so the token from login is used.",
       "On Windows, lifecycle hooks no longer open a console window each time they run, so a failover no longer flashes a burst of windows.",
       "Includes an updated network library that fixes a security issue (GO-2026-7051)."
-    ]
-  },
-  {
-    "version": "v1.52.17",
-    "release_date": "2026-12-08",
-    "features": [
-      "The installer now handles an existing Liferay folder in your home folder. On a Mac a capital-L Liferay folder is kept as it is, a folder spelled in any other case is renamed so the security exclusion covers lfr-tunnel, and the install path is reported as it is stored. (These installer changes are already live.)",
-      "lfr-tunnel doctor now checks the install path as it is stored on disk. When the case of a folder name stops the security exclusion covering it, doctor fails the check and names the folder to rename."
     ]
   }
 ]

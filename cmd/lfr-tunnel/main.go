@@ -767,9 +767,12 @@ func main() {
 	// It returns false when a stop has begun: the session was not applied, it has already been
 	// signed off, and the caller must leave the loop (#2721).
 	applySession := func(newResp *client.RegisterResponse, what string) bool {
-		if !session.commit(cfg.ServerURL, newResp.SessionToken) {
+		left, ok := session.commit(cfg.ServerURL, newResp.SessionToken)
+		if !ok {
 			return false
 		}
+		// The gateway this move left still holds the old lease until its sweep (#2726).
+		go releaseLeftSession(left, cfg.ServerURL)
 		regResp = newResp
 		rewriteRemotes(regResp, portMap)
 		publicURLs = printAndCollectPublicURLs(cfg, regResp, portMappings, subHost)

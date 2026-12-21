@@ -37,20 +37,45 @@ func newCurrentSession(serverURL, token string, stop context.CancelFunc) *curren
 	return &currentSession{serverURL: serverURL, token: token, stop: stop}
 }
 
-// commit records a session the gateway has just granted. It returns false once a stop has begun:
-// the caller must not use the session, and commit has already signed it off.
-func (s *currentSession) commit(serverURL, token string) bool {
+// sessionRef names one gateway session: where it is, and the token that signs it off.
+type sessionRef struct{ serverURL, token string }
+
+// commit records a session the gateway has just granted, and returns the one it replaced. ok is
+// false once a stop has begun: the caller must not use the session, and commit has already
+// signed it off.
+func (s *currentSession) commit(serverURL, token string) (replaced sessionRef, ok bool) {
 	s.mu.Lock()
 	if s.stopping {
 		s.mu.Unlock()
 		// Outside the lock: a deregister can take deregisterTimeout, and nothing else is waiting
 		// on this session -- the shutdown has its own.
 		deregisterSessionFn(serverURL, token)
-		return false
+		return sessionRef{}, false
 	}
+	replaced = sessionRef{s.serverURL, s.token}
 	s.serverURL, s.token = serverURL, token
 	s.mu.Unlock()
-	return true
+	return replaced, true
+}
+
+// releaseLeftSession signs off the session a move left behind, so the gateway it left drops the
+// lease now instead of at its orphan sweep (#2726). Best effort, and run off the session loop.
+//
+// Only when the new session is on a DIFFERENT gateway. A sign-off runs the gateway's lease
+// cleanup, and that tells central the subdomain is gone from that node -- central drops the
+// node's leases for the subdomain by (subdomain, node), so on the SAME gateway that would take
+// the new session with it. A reconnect, or re-registering in place after the lease was lost,
+// is therefore left to the sweep exactly as before. Across gateways each step is already scoped
+// to the gateway that runs it (#1147 routing, partitionEdgeLeasesForDeregister, the DNS
+// publisher's generation check); the sweep runs the same cleanup after every move, only later.
+func releaseLeftSession(left sessionRef, newServerURL string) {
+	if left.token == "" || left.serverURL == "" {
+		return
+	}
+	if gatewayHostKey(left.serverURL) == gatewayHostKey(newServerURL) {
+		return
+	}
+	deregisterSessionFn(left.serverURL, left.token)
 }
 
 // beginStop marks the client stopping, cancels the session loop, and returns the session to sign

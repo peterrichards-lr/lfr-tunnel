@@ -137,8 +137,7 @@ func (p *dnsPublisher) Publish(fqdn, target string) {
 		p.mu.Unlock()
 		return
 	}
-	g := p.gen[fqdn] + 1
-	p.gen[fqdn] = g
+	p.gen[fqdn]++
 	p.desired[fqdn] = target
 	p.mu.Unlock()
 
@@ -149,9 +148,11 @@ func (p *dnsPublisher) Publish(fqdn, target string) {
 		defer lock.Unlock()
 
 		// Superseded while queued behind another invocation for this name. Running now would
-		// land an older target on top of a newer one.
+		// land an older target on top of a newer one. Superseded means a newer Publish replaced
+		// the intent -- not merely a bumped generation: a withdrawal for the gateway the name is
+		// leaving bumps it too, and skipping on that left the name on the old gateway (#2726).
 		p.mu.Lock()
-		stale := p.gen[fqdn] != g
+		stale := p.desired[fqdn] != target
 		p.mu.Unlock()
 		if stale {
 			return
@@ -171,9 +172,13 @@ func (p *dnsPublisher) Publish(fqdn, target string) {
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		// Only the most recent request gets to record what the name now points at. An older
-		// invocation finishing late must not overwrite a newer one's answer.
-		if p.gen[fqdn] == g {
+		// Only the request still wanted gets to record what the name now points at: an older
+		// invocation finishing late must not overwrite a newer one's answer. Judged by the
+		// intent, not the generation -- a withdrawal for ANOTHER target bumps the generation
+		// too, and treating that as "superseded" left published[] naming the old gateway, so the
+		// old gateway's pending delete then removed the record this upsert had just written
+		// (#2726). A newer Publish replaces desired, so it still wins.
+		if p.desired[fqdn] == target {
 			p.published[fqdn] = target
 			slog.Info(fmt.Sprintf("[DNS] Published %s -> %s", fqdn, target))
 		}

@@ -613,7 +613,13 @@ with. Values that are not knowable for that event are empty (or `0`):
   the tunnel down with no way to recover it. A failing hook does not stop the next one.
 * **A hook is bounded at 15 seconds.** After that it is killed and the client carries on. The
   bound covers a hook that backgrounds a child as well, so a stray `&` cannot wedge the
-  client.
+  client: the client stops waiting for the hook's output a second after it is killed.
+* **Stopping the client ends a running session hook.** A `-stop` or Ctrl+C kills a
+  `stopping`, `stopped`, `starting` or `started` hook that is still running, the same way the
+  15-second bound does, and no further hook starts. A hook therefore cannot hold up a stop
+  long enough for `-stop` to force-kill the client before it signs off from its gateway. It
+  also means a `started` hook may not run, or may be cut short, for a session established at
+  the moment you stop the client. A hook ended by a stop is not logged as a failure.
 * **The four session hooks run in order, one at a time**, so `stopped` has finished before
   `starting` begins. The cost of that guarantee is that a slow hook delays the move by up to
   its 15-second bound. `warning_received` is the exception: it runs concurrently, because the
@@ -679,4 +685,4 @@ Bodies are capped at 10 KB each. Prefer the Inspector at `http://localhost:4040`
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-14* | *Last Reviewed: 2026-12-14*
+*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*

@@ -40,7 +40,13 @@ var hookTimeout = 15 * time.Second
 // output pipes -- and a hook that backgrounds a child inheriting stdout leaves those pipes
 // open after their parent is dead, so cmd.Wait blocks forever. WaitDelay force-closes them
 // (see exec.Cmd.WaitDelay), which is what actually makes "bounded at 15s" true.
-var hookWaitDelay = 5 * time.Second
+//
+// One second, not the five it was (#2722). CommandContext kills only the shell, so a script
+// hook whose own children (curl, sleep, a second script) are still running holds the pipes
+// open, and a stop ended such a hook only after this whole delay -- most of the six seconds
+// -stop allows before it force-kills the client. Output a killed hook writes after that is not
+// worth holding a stop for.
+var hookWaitDelay = 1 * time.Second
 
 // ExecuteHook runs a user-configured lifecycle hook command with contextual environment variables.
 // A 15-second timeout safeguard is enforced to prevent hanging scripts from blocking connection loops.

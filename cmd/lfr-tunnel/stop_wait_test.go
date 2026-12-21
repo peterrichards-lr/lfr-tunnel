@@ -169,7 +169,13 @@ func TestSessionLoopHooksHonourTheStop(t *testing.T) {
 	if n := strings.Count(body, "engine.RunHook("); n != 0 {
 		t.Errorf("%d hook call(s) in main() ignore the stop; use engine.RunHookContext(ctx, ...)", n)
 	}
-	if n := strings.Count(body, "engine.RunHookContext(ctx, "); n < 4 {
-		t.Errorf("found %d hook calls bound to the stop; the move path runs stopping, stopped, starting and started", n)
+	// Every one bound to ctx -- the stop -- and nothing else. clientCtx in particular is
+	// cancelled on EVERY move, so a hook given it would be skipped on each ordinary failover.
+	all, bound := strings.Count(body, "RunHookContext("), strings.Count(body, "engine.RunHookContext(ctx, ")
+	if all != bound {
+		t.Errorf("%d of %d hook calls are bound to something other than the stop context", all-bound, all)
+	}
+	if bound < 4 {
+		t.Errorf("found %d hook calls bound to the stop; the move path runs stopping, stopped, starting and started", bound)
 	}
 }

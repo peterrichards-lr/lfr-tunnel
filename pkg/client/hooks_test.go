@@ -396,3 +396,27 @@ func TestRunHook_StillRunsWithoutAStopContext(t *testing.T) {
 		t.Errorf("RunHook ran %v, want the started hook", got)
 	}
 }
+
+// The production shape the test above cannot see: it shortens hookWaitDelay, and `sleep 30` is
+// exec'd by the shell, so killing the shell kills the hook. A script that forks its own children
+// leaves them holding the output pipes after the shell is killed, and the stop then waits out
+// the real hookWaitDelay. That must stay well inside -stop's force-kill bound (#2722).
+func TestExecuteHookContext_StopEndsAForkingHookPromptly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses /bin/sh and sleep")
+	}
+	defer shortenHookBounds(t, 10*time.Second, hookWaitDelay)() // the REAL wait delay
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	// Short sleeps: the backgrounded one outlives the test by this long.
+	err := ExecuteHookContext(ctx, HookStarted, "sleep 4 & sleep 4", nil)
+	if took := time.Since(start); took > 2500*time.Millisecond {
+		t.Errorf("a stop at 100ms ended a forking hook after %s (hookWaitDelay %s); -stop force-kills soon after", took.Round(time.Millisecond), hookWaitDelay)
+	}
+	if err != nil {
+		t.Errorf("a hook ended by the stop was reported as failing: %v", err)
+	}
+}

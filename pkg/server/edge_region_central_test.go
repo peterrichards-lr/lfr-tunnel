@@ -93,9 +93,29 @@ func TestEdgeProxyBaseForCustomDomainIsTheControlPlane(t *testing.T) {
 	if got := p.getPortalBaseURL(req, "demo.customer.example"); got != "https://tunnel.lfr-demo.se" {
 		t.Errorf("custom-domain base on an edge: got %q, want the control plane", got)
 	}
-	// BOUNDING: a tunnel on the shared domain already resolved to central's name, and must still.
+}
+
+// BOUNDING: a tunnel on a configured domain keeps the request's own tunnel.<domain>; only the
+// custom-domain fallback moved. The control plane is given a name unlike tunnel.<domain> so the
+// two branches cannot produce the same string.
+func TestEdgeProxyBaseForSharedDomainIsUnchanged(t *testing.T) {
+	p := &ProxyHandler{config: edgeInConfig("https://cp.lfr-demo.se")}
+	req := httptest.NewRequest(http.MethodGet, "https://peter.lfr-demo.se/", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
 	if got := p.getPortalBaseURL(req, "peter.lfr-demo.se"); got != "https://tunnel.lfr-demo.se" {
 		t.Errorf("shared-domain base on an edge: got %q, want https://tunnel.lfr-demo.se", got)
+	}
+}
+
+// The proxy fallback honours central_url first, like the region map: on the e2e edge,
+// control_plane_url is an internal address a browser cannot reach.
+func TestEdgeProxyBaseForCustomDomainPrefersCentralURL(t *testing.T) {
+	cfg := edgeInConfig("http://lfr-tunneld-control:8080")
+	cfg.CentralURL = "https://tunnel.lfr-demo.se"
+	p := &ProxyHandler{config: cfg}
+	req := httptest.NewRequest(http.MethodGet, "https://demo.customer.example/", nil)
+	if got := p.getPortalBaseURL(req, "demo.customer.example"); got != "https://tunnel.lfr-demo.se" {
+		t.Errorf("custom-domain base with central_url on an edge: got %q, want central_url", got)
 	}
 }
 

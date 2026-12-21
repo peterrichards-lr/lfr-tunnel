@@ -2248,8 +2248,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		// landing side of a planned move: writing the record now replaces the edge's
 		// immediately, instead of waiting on that edge's withdrawal to arrive (#1247).
 		s.publishTunnelDNS(lease.FullHost, centralTarget)
-		centralURL := s.cfg.CentralURL
-		if centralURL == "" && len(s.cfg.Domains) > 0 {
+		centralURL := s.cfg.CentralURL // the only answer when no domain is configured
+		if len(s.cfg.Domains) > 0 {
 			centralURL = s.advertisedCentralURL()
 		}
 		s.BroadcastRouteUpdate("add", lease.FullHost, centralURL, "control")

@@ -1,5 +1,15 @@
 [
   {
+    "version": "v1.52.21",
+    "release_date": "2026-12-21",
+    "features": [
+      "If every gateway becomes unreachable, the client now keeps trying to reconnect, at most every 30 seconds, until one accepts the tunnel or you stop it. It used to give up after four attempts and exit, leaving the tunnel offline until someone restarted it by hand.",
+      "If your custom domain is held by another account, the client now says so and stops, instead of retrying a refusal that no gateway can lift.",
+      "Stopping a background tunnel with -stop now gives it time to sign off from its gateway, so it is no longer force-closed when the gateway is slow to answer. A tunnel stopped while it is connecting now stops at once.",
+      "Clients that connect through a regional gateway are no longer given an unreachable address for the main gateway, which made a failover to it fail with a certificate error. (This was fixed on the gateways.)"
+    ]
+  },
+  {
     "version": "v1.52.20",
     "release_date": "2026-12-15",
     "features": [
@@ -34,14 +44,6 @@
     "features": [
       "The installer now handles an existing Liferay folder in your home folder. On a Mac a capital-L Liferay folder is kept as it is, a folder spelled in any other case is renamed so the security exclusion covers lfr-tunnel, and the install path is reported as it is stored. (These installer changes are already live.)",
       "lfr-tunnel doctor now checks the install path as it is stored on disk. When the case of a folder name stops the security exclusion covering it, doctor fails the check and names the folder to rename."
-    ]
-  },
-  {
-    "version": "v1.52.16",
-    "release_date": "2026-12-07",
-    "features": [
-      "A tunnel with several ports served by a regional gateway now works on every port's address, not only the first. (This was fixed on the gateways and is already live.)",
-      "Starting a tunnel that is already running on this computer now stops with a message saying how to stop the running one, instead of quietly taking it over."
     ]
   }
 ]

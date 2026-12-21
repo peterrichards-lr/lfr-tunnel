@@ -285,7 +285,7 @@ func TestReregisterAcrossRegionsStopsOnUnauthorized(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"a": srv.URL, "b": srv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -367,7 +367,7 @@ func TestFailoverMovesPastAnEdgeAuthRefusal(t *testing.T) {
 	// Only the bad edge is advertised on the first election, so it is certainly tried; the
 	// election is by latency and would otherwise be free to skip it, passing this vacuously.
 	var fetches int32
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		if atomic.AddInt32(&fetches, 1) == 1 {
 			c.Regions = map[string]string{"edge": badSrv.URL}
 			return

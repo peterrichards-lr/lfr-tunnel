@@ -330,7 +330,9 @@ func main() {
 	// between honouring a request and overriding one when the roster changes (#1937).
 	requestedRegion := strings.ToLower(strings.TrimSpace(cfg.Region))
 
-	resolveServerURL(cfg, isExplicitServer)
+	// Background, not a session context: this runs before the signal handler is installed, as
+	// the startup registration does (#2714).
+	resolveServerURL(context.Background(), cfg, isExplicitServer)
 
 	// A build that bakes in no DefaultServerURL (#1188) reaches here with nothing to
 	// connect to. Say so now, in terms the user can act on -- otherwise the first symptom
@@ -1722,10 +1724,19 @@ func (r *probeRanking) get() []string {
 // electWithoutAQuickAnswer chooses a region for a failover whose latency probe heard nothing
 // (#2677). It probes once more, more patiently; if that hears nothing either, it falls back on a
 // fixed order rather than on whichever host map iteration produced, and says so.
-func electWithoutAQuickAnswer(cfg *config.ClientConfig) {
+//
+// A cancelled ctx makes no choice at all (#2719), before the slow probe or after it: the fallback
+// exists for a client that must register somewhere, and a stopped one must not.
+func electWithoutAQuickAnswer(ctx context.Context, cfg *config.ClientConfig) {
+	if ctx.Err() != nil {
+		return
+	}
 	slog.Info(fmt.Sprintf("[Client] No region answered the latency probe within %s. Probing again, allowing %s...",
 		regionProbeTimeout, slowRegionProbeTimeout))
-	rtts, unreachable := probeRegionLatenciesWithin(cfg.Regions, slowRegionProbeTimeout)
+	rtts, unreachable := probeRegionLatenciesWithin(ctx, cfg.Regions, slowRegionProbeTimeout)
+	if ctx.Err() != nil {
+		return
+	}
 	reportProbeResults(rtts, unreachable)
 	if best := fastestRegion(rtts); best != "" {
 		cfg.Region = best
@@ -1844,12 +1855,20 @@ func reregisterAcrossRegions(ctx context.Context, cfg *config.ClientConfig, port
 	backoff := failoverRetryBackoff
 	for attempt := 1; ctx.Err() == nil; attempt++ {
 		cfg.Region = ""
-		resolveServerURL(cfg, false)
+		resolveServerURL(ctx, cfg, false)
+		if ctx.Err() != nil {
+			// Stopped during the election (#2719). Nothing was chosen, so there is nothing to
+			// register with, and nothing to report: a stop is not an outage.
+			return nil, false, false
+		}
 		if cfg.Region == "" && len(cfg.Regions) > 0 {
 			// Nothing answered the probe, and resolveServerURL left cfg.ServerURL as the
 			// discovery host excludeFailedRegion chose -- so the registration below went to
 			// whichever gateway that happened to be, logged as region '' (#2677).
-			electWithoutAQuickAnswer(cfg)
+			electWithoutAQuickAnswer(ctx, cfg)
+			if ctx.Err() != nil {
+				return nil, false, false
+			}
 		}
 		if cfg.ServerURL == "" {
 			return nil, false, false
@@ -3154,14 +3173,23 @@ type startupFacts struct {
 
 var facts startupFacts
 
-func resolveServerURL(cfg *config.ClientConfig, isExplicitServer bool) {
+// resolveServerURL fetches the region list and elects the gateway to use: the cached election,
+// the region asked for, or a fresh latency probe.
+//
+// A cancelled ctx decides nothing (#2719): no election, no log of unreachable regions, no region
+// source and no cache write. A probe cut short by a stop looks exactly like "nothing answered",
+// and treating it as one would leave a provisional election built from half a measurement.
+func resolveServerURL(ctx context.Context, cfg *config.ClientConfig, isExplicitServer bool) {
 	if *refreshRegion {
 		if path, err := getRegionCachePath(); err == nil {
 			_ = os.Remove(path) //nolint:errcheck
 		}
 	}
 
-	fetchRemoteRegionsFn(cfg)
+	fetchRemoteRegionsFn(ctx, cfg)
+	if ctx.Err() != nil {
+		return
+	}
 
 	// Applied after the refresh, not before: fetchRemoteRegions replaces cfg.Regions
 	// wholesale, so anything removed beforehand comes straight back.
@@ -3188,7 +3216,10 @@ func resolveServerURL(cfg *config.ClientConfig, isExplicitServer bool) {
 
 			slog.Info(fmt.Sprintf("[Client] No region specified. Performing latency auto-probing across %d regions...", len(cfg.Regions)))
 			missing := missingRegionNames(cfg.Regions, cfg.RegionsUnavailable)
-			bestRegion, unreachable := probeFastestRegion(cfg.Regions)
+			bestRegion, unreachable := probeFastestRegion(ctx, cfg.Regions)
+			if ctx.Err() != nil {
+				return
+			}
 			if bestRegion != "" {
 				cfg.Region = bestRegion
 				cfg.ServerURL = cfg.Regions[bestRegion]
@@ -3221,7 +3252,10 @@ func resolveServerURL(cfg *config.ClientConfig, isExplicitServer bool) {
 		if len(cfg.Regions) > 0 {
 			slog.Info(fmt.Sprintf("[Client] Specified region '%s' is currently unavailable or offline. Performing latency auto-probing across %d active regions...", regionLower, len(cfg.Regions)))
 			missing := missingRegionNames(cfg.Regions, cfg.RegionsUnavailable)
-			bestRegion, unreachable := probeFastestRegion(cfg.Regions)
+			bestRegion, unreachable := probeFastestRegion(ctx, cfg.Regions)
+			if ctx.Err() != nil {
+				return
+			}
 			if bestRegion != "" {
 				cfg.Region = bestRegion
 				cfg.ServerURL = cfg.Regions[bestRegion]
@@ -3242,12 +3276,18 @@ func resolveServerURL(cfg *config.ClientConfig, isExplicitServer bool) {
 	}
 }
 
-func fetchRemoteRegions(cfg *config.ClientConfig) {
+func fetchRemoteRegions(ctx context.Context, cfg *config.ClientConfig) {
 	client := &http.Client{
 		Timeout: 2 * time.Second,
 	}
 	apiURL := strings.TrimRight(cfg.ServerURL, "/") + "/api/version"
-	resp, err := client.Get(apiURL)
+	// ctx so a stop during a failover's fetch is honoured at once rather than after the 2s
+	// timeout (#2719); the timeout stays as the upper bound.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return // Silently fall back to built-in defaults
 	}
@@ -3375,8 +3415,12 @@ func newProbeTransportWithin(timeout time.Duration) *http.Transport {
 	}
 }
 
-func probeFastestRegion(regions map[string]string) (string, []string) {
-	rtts, unreachable := probeRegionLatencies(regions)
+func probeFastestRegion(ctx context.Context, regions map[string]string) (string, []string) {
+	rtts, unreachable := probeRegionLatencies(ctx, regions)
+	if ctx.Err() != nil {
+		// Stopped, not unreachable: reporting every gateway as down would be a false alarm.
+		return "", nil
+	}
 	reportProbeResults(rtts, unreachable)
 	return fastestRegion(rtts), unreachable
 }
@@ -3388,22 +3432,28 @@ func probeFastestRegion(regions map[string]string) (string, []string) {
 // this code rather than a second copy of it. A copy would have to be told about #1947's
 // dedicated transport, #1166's per-host dedupe and #1165's carry-a-session check separately,
 // and each of those was a real defect found in production.
-func probeRegionLatencies(regions map[string]string) (map[string]time.Duration, []string) {
-	return probeRegionLatenciesWithin(regions, regionProbeTimeout)
+func probeRegionLatencies(ctx context.Context, regions map[string]string) (map[string]time.Duration, []string) {
+	return probeRegionLatenciesWithin(ctx, regions, regionProbeTimeout)
 }
 
 // probeRegionLatenciesWithin is probeRegionLatencies with each probe bounded by timeout. Every
 // measurement that got an answer is remembered as this session's ranking (#2677), so a later
 // failover that hears nothing at all can still fall back on something measured.
-func probeRegionLatenciesWithin(regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
-	rtts, unreachable := measureRegionLatencies(regions, timeout)
+//
+// A measurement cut short by ctx returns nothing and is not remembered (#2719): the gateways
+// that had not answered yet were not slow, they were never given the chance.
+func probeRegionLatenciesWithin(ctx context.Context, regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
+	rtts, unreachable := measureRegionLatencies(ctx, regions, timeout)
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	if len(rtts) > 0 {
 		lastProbeRanking.record(rtts)
 	}
 	return rtts, unreachable
 }
 
-func measureRegionLatencies(regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
+func measureRegionLatencies(ctx context.Context, regions map[string]string, timeout time.Duration) (map[string]time.Duration, []string) {
 	// One probe per gateway, not per name. The gateway advertises each region twice
 	// ('in' and 'edge-in' are the same host), so probing by name doubled the health
 	// requests and ranked a host against itself on RTT noise (issue #1166).
@@ -3447,8 +3497,12 @@ func measureRegionLatencies(regions map[string]string, timeout time.Duration) (m
 		wg.Add(1)
 		go func(r, targetURL string) {
 			defer wg.Done()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL+"/api/healthz", nil)
+			if err != nil {
+				return
+			}
 			start := time.Now()
-			resp, err := probeClient.Get(targetURL + "/api/healthz")
+			resp, err := probeClient.Do(req)
 			if err == nil {
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck
 				_ = resp.Body.Close()                                 //nolint:errcheck

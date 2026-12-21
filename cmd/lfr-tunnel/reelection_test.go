@@ -134,7 +134,7 @@ func TestChooseReelectionTargetMovesOnlyForAMateriallyCloserGateway(t *testing.T
 			return map[string]string{"eu": far.URL, "us": near.URL}
 		})
 
-		target := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil))
+		target := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil))
 		if target == nil {
 			t.Fatal("a gateway 150ms closer appeared and the client stayed put")
 		}
@@ -155,7 +155,7 @@ func TestChooseReelectionTargetMovesOnlyForAMateriallyCloserGateway(t *testing.T
 			return map[string]string{"eu": current.URL, "us": sameDistance.URL}
 		})
 
-		if target := chooseReelectionTarget(current.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
+		if target := chooseReelectionTarget(context.Background(), current.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
 			t.Fatalf("the client tore down a working session to move to %q, which is no closer", target.Region)
 		}
 	})
@@ -174,7 +174,7 @@ func TestChooseReelectionTargetHonoursTheRegionTheUserNamed(t *testing.T) {
 		return map[string]string{"eu": current.URL, "us": asked.URL}
 	})
 
-	target := chooseReelectionTarget(current.URL, "us", client.NewInterceptorEngine("", nil))
+	target := chooseReelectionTarget(context.Background(), current.URL, "us", client.NewInterceptorEngine("", nil))
 	if target == nil {
 		t.Fatal("the region the user asked for came back and the client ignored it")
 	}
@@ -185,7 +185,7 @@ func TestChooseReelectionTargetHonoursTheRegionTheUserNamed(t *testing.T) {
 	// And it stays put when the named region is the gateway it is already on -- otherwise every
 	// roster change would tear down the session of every client that named its own region.
 	resetReelectionState(t)
-	if target := chooseReelectionTarget(current.URL, "eu", client.NewInterceptorEngine("", nil)); target != nil {
+	if target := chooseReelectionTarget(context.Background(), current.URL, "eu", client.NewInterceptorEngine("", nil)); target != nil {
 		t.Fatalf("a client already on the region it asked for was moved to %q", target.Region)
 	}
 }
@@ -203,13 +203,13 @@ func TestChooseReelectionTargetIsThrottledAfterAMove(t *testing.T) {
 
 	// PREMISE: without the throttle this move is taken, so the assertion below is about the
 	// throttle rather than about the decision.
-	first := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil))
+	first := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil))
 	if first == nil {
 		t.Fatal("the premise failed: the move this test throttles was not taken in the first place")
 	}
 	reelection.propose(first)
 
-	if second := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil)); second != nil {
+	if second := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil)); second != nil {
 		t.Fatalf("a second move was allowed immediately after the first, to %q", second.Region)
 	}
 
@@ -218,7 +218,7 @@ func TestChooseReelectionTargetIsThrottledAfterAMove(t *testing.T) {
 	reelection.mu.Lock()
 	reelection.lastAt = time.Now().Add(-2 * reelectionMinInterval)
 	reelection.mu.Unlock()
-	if third := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil)); third == nil {
+	if third := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil)); third == nil {
 		t.Error("the throttle never lapsed, so the client can move for this reason exactly once")
 	}
 }
@@ -236,13 +236,13 @@ func TestChooseReelectionTargetSkipsAGatewayInCooldown(t *testing.T) {
 	})
 
 	// PREMISE: this is a move that would otherwise be taken.
-	if first := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil)); first == nil {
+	if first := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil)); first == nil {
 		t.Fatal("the premise failed: the move this test suppresses was not taken in the first place")
 	}
 
 	resetReelectionState(t)
 	cooldowns.exclude(near.URL, time.Minute)
-	if target := chooseReelectionTarget(far.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
+	if target := chooseReelectionTarget(context.Background(), far.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
 		t.Fatalf("moved to %q despite that gateway being in cooldown", target.Region)
 	}
 }
@@ -265,7 +265,7 @@ func TestChooseReelectionTargetStaysPutWhenTheCurrentGatewayDoesNotAnswer(t *tes
 	}))
 	defer silent.Close()
 
-	if target := chooseReelectionTarget(silent.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
+	if target := chooseReelectionTarget(context.Background(), silent.URL, "", client.NewInterceptorEngine("", nil)); target != nil {
 		t.Fatalf("moved to %q on the strength of our own gateway missing its probe", target.Region)
 	}
 }

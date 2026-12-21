@@ -80,7 +80,7 @@ func TestProbeFastestRegion(t *testing.T) {
 	}
 	// It will return an empty string or whatever is fastest (none in this case, meaning default/error)
 	// We just want to ensure it doesn't panic
-	_, _ = probeFastestRegion(regions) //nolint:errcheck
+	_, _ = probeFastestRegion(context.Background(), regions) //nolint:errcheck
 }
 
 // newHealthyEdge returns a stand-in edge node that answers probeFastestRegion's
@@ -108,7 +108,7 @@ func TestResolveServerURL_OfflineRegionFallback(t *testing.T) {
 	// the fixture), and saveRegionCache writes to the real ~/.lfr-tunnel. Stub both.
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(*config.ClientConfig) {}
+	fetchRemoteRegionsFn = func(context.Context, *config.ClientConfig) {}
 	var cachedRegion, cachedURL string
 	saveRegionCacheFn = func(bestRegion, serverURL string, _ bool, _ []string) {
 		cachedRegion, cachedURL = bestRegion, serverURL
@@ -123,7 +123,7 @@ func TestResolveServerURL_OfflineRegionFallback(t *testing.T) {
 		},
 	}
 
-	resolveServerURL(cfg, false)
+	resolveServerURL(context.Background(), cfg, false)
 
 	// 'apac' is absent from Regions, standing in for an offline edge, so resolution
 	// must fall back to one of the two reachable regions.
@@ -200,7 +200,7 @@ func TestRegionCooldownSurvivesRemoteRefresh(t *testing.T) {
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
 	// Stand in for the live gateway: always re-advertises both regions, including the
 	// failed one. This is exactly the behaviour that defeated the old delete().
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"apac": failedSrv.URL, "eu": goodSrv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -208,7 +208,7 @@ func TestRegionCooldownSurvivesRemoteRefresh(t *testing.T) {
 	cooldowns.exclude(failedSrv.URL, regionFailoverCooldown)
 
 	cfg := &config.ClientConfig{Region: "", ServerURL: failedSrv.URL}
-	resolveServerURL(cfg, false)
+	resolveServerURL(context.Background(), cfg, false)
 
 	if cfg.Region == "apac" {
 		t.Fatalf("region in cooldown was re-elected; cooldown did not survive the region refresh")
@@ -230,7 +230,7 @@ func TestRegionCooldownFallsBackWhenAllExcluded(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"eu": onlySrv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -238,7 +238,7 @@ func TestRegionCooldownFallsBackWhenAllExcluded(t *testing.T) {
 	cooldowns.exclude(onlySrv.URL, regionFailoverCooldown)
 
 	cfg := &config.ClientConfig{Region: "", ServerURL: onlySrv.URL}
-	resolveServerURL(cfg, false)
+	resolveServerURL(context.Background(), cfg, false)
 
 	if cfg.Region != "eu" {
 		t.Fatalf("expected fallback to the only region even though it is in cooldown, got %q", cfg.Region)
@@ -453,7 +453,7 @@ func TestReregisterAcrossRegionsMovesOn(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"bad": badSrv.URL, "good": goodSrv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -487,7 +487,7 @@ func TestReregisterAcrossRegionsStopsOnTerminal(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"a": srv.URL, "b": srv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -545,7 +545,7 @@ func TestReregisterAcrossRegionsOutlivesAnOutageOfEveryRegion(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"a": srv.URL, "b": srv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}
@@ -597,7 +597,7 @@ func TestReregisterAcrossRegionsStopsWhenTheClientStops(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = map[string]string{"a": srv.URL, "b": srv.URL}
 	}
 	saveRegionCacheFn = func(string, string, bool, []string) {}

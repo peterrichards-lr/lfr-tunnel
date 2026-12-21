@@ -48,9 +48,12 @@ func healthyGateway(t *testing.T) *httptest.Server {
 }
 
 // isolateRegionCache keeps the user's real ~/.lfr-tunnel region cache out of the election.
+// Both variables: os.UserHomeDir reads USERPROFILE on Windows, HOME everywhere else.
 func isolateRegionCache(t *testing.T) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }
 
 // stopSoon returns a context cancelled after stopAfter, as a -stop or Ctrl-C would cancel it.
@@ -84,14 +87,33 @@ func TestResolveServerURLDecidesNothingWhenStoppedMidProbe(t *testing.T) {
 	regionProbeTimeout = 5 * time.Second // well above promptly, so an uncancelled probe fails on time
 	t.Cleanup(func() { regionProbeTimeout = origTimeout })
 
-	fast, slow := healthyGateway(t), hungGateway(t)
+	// The stop lands only once the fast gateway has answered, so the half-measurement this test is
+	// about always exists. A plain timer would leave that to the runner's speed: on a loaded one
+	// both probes are cancelled, nothing is measured, and a regression would pass unseen.
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	answered := make(chan struct{}, 1)
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		select {
+		case answered <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(fast.Close)
+	go func() {
+		<-answered
+		time.Sleep(stopAfter) // time for the client to read the answer
+		stop()
+	}()
+	slow := hungGateway(t)
 	stubRegions(t, map[string]string{"fast": fast.URL, "slow": slow.URL})
 	var saved int32
 	saveRegionCacheFn = func(string, string, bool, []string) { atomic.AddInt32(&saved, 1) }
 
 	cfg := &config.ClientConfig{ServerURL: fast.URL}
 	start := time.Now()
-	resolveServerURL(stopSoon(t), cfg, false)
+	resolveServerURL(ctx, cfg, false)
 	took := time.Since(start)
 
 	if took > promptly {
@@ -185,5 +207,44 @@ func TestChooseReelectionTargetStopsWithTheSession(t *testing.T) {
 	}
 	if target != nil {
 		t.Errorf("a re-election whose session had ended proposed a move to %q", target.Region)
+	}
+}
+
+// The session's ranking is what a later failover that hears nothing falls back on (#2677). A
+// measurement a stop cut short must not replace it: the gateways that had not answered were
+// never given the chance, and the half that had would rank first next time for no reason.
+func TestACancelledProbeIsNotRememberedAsTheSessionRanking(t *testing.T) {
+	origRanking := lastProbeRanking.get()
+	t.Cleanup(func() {
+		lastProbeRanking.mu.Lock()
+		lastProbeRanking.names = origRanking
+		lastProbeRanking.mu.Unlock()
+	})
+	lastProbeRanking.record(map[string]time.Duration{"earlier": time.Millisecond})
+
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	answered := make(chan struct{}, 1)
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		select {
+		case answered <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(fast.Close)
+	go func() {
+		<-answered
+		time.Sleep(stopAfter)
+		stop()
+	}()
+	slow := hungGateway(t)
+
+	rtts, unreachable := probeRegionLatenciesWithin(ctx, map[string]string{"fast": fast.URL, "slow": slow.URL}, 5*time.Second)
+	if len(rtts) != 0 || len(unreachable) != 0 {
+		t.Errorf("a cancelled probe returned a result (rtts=%v unreachable=%v); it must return nothing", rtts, unreachable)
+	}
+	if got := lastProbeRanking.get(); len(got) != 1 || got[0] != "earlier" {
+		t.Errorf("a cancelled probe replaced the session ranking with %v", got)
 	}
 }

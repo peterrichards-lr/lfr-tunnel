@@ -52,7 +52,7 @@ func TestACommitAfterTheStopIsRefusedAndSignedOff(t *testing.T) {
 		t.Error("beginStop did not cancel the session loop's context; it would go on starting registrations")
 	}
 
-	if s.commit("https://b.example", "t1") {
+	if _, ok := s.commit("https://b.example", "t1"); ok {
 		t.Fatal("a session committed after the stop was accepted; the shutdown has already signed off another one")
 	}
 	if got := signOffs(); len(got) != 1 || got[0] != (signedOff{"https://b.example", "t1"}) {
@@ -72,7 +72,10 @@ func TestTheStopSignsOffTheLastCommittedSession(t *testing.T) {
 	defer cancel()
 	s := newCurrentSession("https://a.example", "t0", cancel)
 
-	if !s.commit("https://b.example", "t1") || !s.commit("https://c.example", "t2") {
+	if _, ok := s.commit("https://b.example", "t1"); !ok {
+		t.Fatal("a commit before any stop was refused")
+	}
+	if _, ok := s.commit("https://c.example", "t2"); !ok {
 		t.Fatal("a commit before any stop was refused")
 	}
 	if url, token, _ := s.beginStop(); url != "https://c.example" || token != "t2" {
@@ -112,7 +115,7 @@ func TestEverySessionIsSignedOffExactlyOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < maxCommit; i++ {
-				ok := s.commit(fmt.Sprintf("gw-%d", i), fmt.Sprintf("tok-%d", i))
+				_, ok := s.commit(fmt.Sprintf("gw-%d", i), fmt.Sprintf("tok-%d", i))
 				accepted = append(accepted, ok)
 				if i == releaseAt {
 					close(release)
@@ -120,7 +123,8 @@ func TestEverySessionIsSignedOffExactlyOnce(t *testing.T) {
 				if !ok && i > releaseAt {
 					// Two more after the first refusal: a stop is not undone.
 					for k := 1; k <= 2; k++ {
-						accepted = append(accepted, s.commit(fmt.Sprintf("gw-%d", i+k), fmt.Sprintf("tok-%d", i+k)))
+						_, again := s.commit(fmt.Sprintf("gw-%d", i+k), fmt.Sprintf("tok-%d", i+k))
+						accepted = append(accepted, again)
 					}
 					return
 				}
@@ -288,5 +292,74 @@ func TestMainWiresTheStopBeforeTheSignOff(t *testing.T) {
 	}
 	if n := strings.Count(body, "if !applySession(newResp, "); n != 4 {
 		t.Errorf("%d of the 4 places a new session is applied leave the loop when the commit is refused", n)
+	}
+}
+
+// A move to another gateway hands back the session it replaced, and releasing it signs that
+// session off at the gateway it was on, with its own token -- not the new session (#2726).
+func TestAMoveSignsOffTheSessionAtTheGatewayItLeft(t *testing.T) {
+	signOffs := recordSignOffs(t)
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := newCurrentSession("https://us.example", "old", cancel)
+
+	left, ok := s.commit("https://apac.example", "new")
+	if !ok {
+		t.Fatal("a commit before any stop was refused")
+	}
+	releaseLeftSession(left, "https://apac.example")
+
+	got := signOffs()
+	if len(got) != 1 || got[0] != (signedOff{"https://us.example", "old"}) {
+		t.Fatalf("signed off %v, want only the old session at the gateway it left", got)
+	}
+}
+
+// On the SAME gateway a sign-off would reach central as "this subdomain is gone from this
+// node", which central applies to the new session too. A reconnect or an in-place re-register
+// must leave the old session to the sweep (#2726).
+func TestReRegisteringOnTheSameGatewaySignsNothingOff(t *testing.T) {
+	signOffs := recordSignOffs(t)
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := newCurrentSession("https://us.example", "old", cancel)
+
+	for _, newURL := range []string{"https://us.example", "https://US.example/", "https://us.example:443"} {
+		left, ok := s.commit(newURL, "new")
+		if !ok {
+			t.Fatal("a commit before any stop was refused")
+		}
+		releaseLeftSession(left, newURL)
+	}
+	if got := signOffs(); len(got) != 0 {
+		t.Fatalf("signed off %v on a same-gateway re-registration; that would take the new session down with it", got)
+	}
+}
+
+// Nothing to release when there was no session before, or its token is unknown.
+func TestReleasingNoSessionSignsNothingOff(t *testing.T) {
+	signOffs := recordSignOffs(t)
+	releaseLeftSession(sessionRef{}, "https://apac.example")
+	releaseLeftSession(sessionRef{serverURL: "https://us.example"}, "https://apac.example")
+	if got := signOffs(); len(got) != 0 {
+		t.Fatalf("signed off %v with no session to release", got)
+	}
+}
+
+// applySession must release the left session, and off the session loop: a sign-off can take
+// deregisterTimeout against a gateway that has just failed, and the loop must not wait on it.
+func TestApplySessionReleasesTheLeftSessionInTheBackground(t *testing.T) {
+	src := funcSource(t, mainSource(t), "func main(")
+	start := strings.Index(src, "applySession := func(")
+	if start < 0 {
+		t.Fatal("applySession not found in main()")
+	}
+	body := src[start:]
+	body = body[:strings.Index(body, "\n\t}\n")]
+	if !strings.Contains(body, "go releaseLeftSession(left, cfg.ServerURL)") {
+		t.Fatal("applySession does not release the session it replaced in the background (#2726)")
+	}
+	if strings.Index(body, "go releaseLeftSession(") < strings.Index(body, "session.commit(") {
+		t.Fatal("applySession releases a session before committing the new one")
 	}
 }

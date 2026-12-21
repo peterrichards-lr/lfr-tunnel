@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -132,7 +133,7 @@ func subdomainSummary(configured, implicit string) string {
 // that started on the reserved name keeps it.
 func registerWithReservedFallback(cfg *config.ClientConfig, portMappings []client.PortMapping, sub string, addedHeaders map[string]string) (*client.RegisterResponse, string, *registrationFailure) {
 	if implicitSubdomain == "" || sub != implicitSubdomain || cfg.CustomDomain != "" {
-		regResp, failure := attemptRegistration(cfg, portMappings, sub, addedHeaders)
+		regResp, failure := attemptRegistration(context.Background(), cfg, portMappings, sub, addedHeaders)
 		return regResp, sub, failure
 	}
 
@@ -143,7 +144,7 @@ func registerWithReservedFallback(cfg *config.ClientConfig, portMappings []clien
 		slog.Info(fmt.Sprintf("[Client] Using your reserved subdomain '%s': this machine's name '%s' is not one of your reservations. Pass -subdomain to choose another.", chosen, sub))
 	}
 
-	regResp, failure := attemptRegistration(cfg, portMappings, chosen, addedHeaders)
+	regResp, failure := attemptRegistration(context.Background(), cfg, portMappings, chosen, addedHeaders)
 	if failure != nil && chosen == sub && isReserveFirstRefusal(failure.err) {
 		failure.advice = unreservedAdvice(cfg, sub, found)
 	}

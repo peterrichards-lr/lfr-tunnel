@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"lfr-tunnel/pkg/client"
 	"lfr-tunnel/pkg/config"
 )
 
@@ -70,27 +71,25 @@ func stubRegions(t *testing.T, regions map[string]string) {
 }
 
 // A registration that succeeds after the client was told to stop must not be taken: the shutdown
-// has already deregistered, so the caller would carry on with a lease nothing will clean up.
+// has already deregistered, so the caller would carry on with a lease nothing will clean up. The
+// stop is placed between the gateway's answer and the check after it, which a real round trip can
+// only do by racing -- an earlier version of this test cancelled inside the handler, and passed
+// with the check deleted because the client usually saw the cancellation first.
 func TestReregisterAcrossRegionsDropsASuccessThatArrivesAfterTheStop(t *testing.T) {
 	resetCooldowns(t)
 	shortenBackoff(t)
 
+	srv := registrationServer(t, http.StatusOK, `{}`, nil) // answers the probe; registration is stubbed
+	stubRegions(t, map[string]string{"a": srv.URL})
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/healthz" {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		cancel() // the stop lands while this registration is in flight
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`{"status":"success","session_token":"tok","subdomain_prefix":"sub"}`)); err != nil {
-			t.Errorf("writing the registration response: %v", err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	stubRegions(t, map[string]string{"a": srv.URL})
+	orig := registerTunnelFn
+	t.Cleanup(func() { registerTunnelFn = orig })
+	registerTunnelFn = func(context.Context, string, string, string, string, []client.PortMapping, int, string, map[string]string, string, string, string) (*client.RegisterResponse, error) {
+		cancel() // the stop lands after the gateway accepted
+		return &client.RegisterResponse{Status: "success", SessionToken: "tok"}, nil
+	}
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t"}
 	if _, ok, refused := reregisterAcrossRegions(ctx, cfg, nil, "sub", nil); ok || refused {

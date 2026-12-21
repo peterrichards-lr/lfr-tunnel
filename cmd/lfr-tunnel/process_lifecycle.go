@@ -30,9 +30,19 @@ var lifecycleGOOS = runtime.GOOS
 // stopRequestPoll is how often a Windows background tunnel checks for a stop request.
 var stopRequestPoll = 250 * time.Millisecond
 
+// deregisterTimeout bounds the best-effort deregistration a stopping tunnel sends before it
+// closes. The tunnel only cancels its session once that returns, so every -stop wait has to
+// cover it.
+const deregisterTimeout = 3 * time.Second
+
 // windowsStopWait is how long -stop gives a Windows tunnel to act on a stop request: one poll,
-// plus the 3 s best-effort deregistration, plus margin.
+// plus the best-effort deregistration, plus margin.
 const windowsStopWait = 6 * time.Second
+
+// unixStopWait is the same on macOS and Linux, where SIGINT arrives at once so there is no poll.
+// It was 2s, shorter than the deregistration alone, so -stop force-killed every tunnel whose
+// gateway did not answer quickly -- routinely, once failover stopped giving up (#2714).
+const unixStopWait = deregisterTimeout + 2*time.Second
 
 // startStopRequestWatcher turns a stop-request file into the same shutdown a Ctrl+C causes. A
 // request left over from an earlier run is removed before it returns, so it cannot stop this one.

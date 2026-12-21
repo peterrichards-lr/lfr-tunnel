@@ -54,7 +54,7 @@ func TestUnauthorizedRegistrationIsTerminal(t *testing.T) {
 	srv := registrationServer(t, http.StatusUnauthorized, `{"status":"error","error":"unauthorized"}`, nil)
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t", TokenSource: "-token flag"}
-	_, failure := attemptRegistration(cfg, nil, "sub", nil)
+	_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 	if failure == nil {
 		t.Fatal("expected a failure for HTTP 401")
 	}
@@ -76,7 +76,7 @@ func TestUnauthorizedAdviceDoesNotDependOnTheResponse(t *testing.T) {
 
 	advice := func(url string) *registrationFailure {
 		cfg := &config.ClientConfig{ServerURL: url, AuthToken: "t", TokenSource: "-token flag"}
-		_, failure := attemptRegistration(cfg, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatalf("expected a failure from %s", url)
 		}
@@ -136,7 +136,7 @@ func TestUnauthorizedAdviceNamesTheRemedyForTheTokenSource(t *testing.T) {
 	refuse := func(t *testing.T, cfg *config.ClientConfig) string {
 		t.Helper()
 		cfg.ServerURL = srv.URL
-		_, failure := attemptRegistration(cfg, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 		if failure == nil {
 			t.Fatal("expected a failure for HTTP 401")
 		}
@@ -242,7 +242,7 @@ func TestMissingTokenNeverContactsTheGateway(t *testing.T) {
 		var hits int32
 		srv := registrationServer(t, http.StatusUnauthorized, `{"status":"error","error":"unauthorized"}`, &hits)
 
-		_, failure := attemptRegistration(&config.ClientConfig{ServerURL: srv.URL}, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), &config.ClientConfig{ServerURL: srv.URL}, nil, "sub", nil)
 		if failure == nil {
 			t.Fatal("expected a failure with no token")
 		}
@@ -263,7 +263,7 @@ func TestMissingTokenNeverContactsTheGateway(t *testing.T) {
 		missing := filepath.Join(home, "no-such-token")
 		t.Setenv("LFT_TOKEN_FILE", missing)
 
-		_, failure := attemptRegistration(&config.ClientConfig{ServerURL: "https://gateway.invalid"}, nil, "sub", nil)
+		_, failure := attemptRegistration(context.Background(), &config.ClientConfig{ServerURL: "https://gateway.invalid"}, nil, "sub", nil)
 		if failure == nil {
 			t.Fatal("expected a failure with no token")
 		}
@@ -338,7 +338,7 @@ func TestEdgeAuthRefusalIsNotATokenProblem(t *testing.T) {
 			srv := registrationServer(t, http.StatusUnauthorized, body, nil)
 
 			cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t", TokenSource: "token file (/x)"}
-			_, failure := attemptRegistration(cfg, nil, "sub", nil)
+			_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 			if failure == nil {
 				t.Fatal("expected a failure")
 			}
@@ -395,7 +395,7 @@ func TestATokenStoreFailureIsRetryableAndSaysSo(t *testing.T) {
 	srv := registrationServer(t, http.StatusServiceUnavailable, `{"status":"error","error":"`+gatewayTokenStoreUnavailable+`"}`, nil)
 
 	cfg := &config.ClientConfig{ServerURL: srv.URL, AuthToken: "t", TokenSource: "token file (/x)"}
-	_, failure := attemptRegistration(cfg, nil, "sub", nil)
+	_, failure := attemptRegistration(context.Background(), cfg, nil, "sub", nil)
 	if failure == nil {
 		t.Fatal("expected a failure for the 503")
 	}
@@ -412,7 +412,7 @@ func TestATokenStoreFailureIsRetryableAndSaysSo(t *testing.T) {
 
 	// The control: any other 503 keeps the generic outage advice.
 	other := registrationServer(t, http.StatusServiceUnavailable, `{"status":"error","error":"this gateway is restarting shortly"}`, nil)
-	_, otherFailure := attemptRegistration(&config.ClientConfig{ServerURL: other.URL, AuthToken: "t"}, nil, "sub", nil)
+	_, otherFailure := attemptRegistration(context.Background(), &config.ClientConfig{ServerURL: other.URL, AuthToken: "t"}, nil, "sub", nil)
 	if otherFailure == nil || !strings.Contains(adviceText(otherFailure), "offline") {
 		t.Errorf("an ordinary 503 lost its outage advice: %+v", otherFailure)
 	}

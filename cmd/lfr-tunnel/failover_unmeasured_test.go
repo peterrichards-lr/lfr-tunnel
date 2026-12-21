@@ -52,7 +52,7 @@ func failoverWithNoAnswers(t *testing.T, regions map[string]string, discovery st
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	t.Cleanup(func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave })
-	fetchRemoteRegionsFn = func(c *config.ClientConfig) {
+	fetchRemoteRegionsFn = func(_ context.Context, c *config.ClientConfig) {
 		c.Regions = make(map[string]string, len(regions))
 		for k, v := range regions {
 			c.Regions[k] = v

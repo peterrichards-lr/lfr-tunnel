@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestResolveServerURL_SleepingEdgeMakesElectionProvisional(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(*config.ClientConfig) {}
+	fetchRemoteRegionsFn = func(context.Context, *config.ClientConfig) {}
 
 	var gotProvisional bool
 	var saved bool
@@ -37,7 +38,7 @@ func TestResolveServerURL_SleepingEdgeMakesElectionProvisional(t *testing.T) {
 		},
 	}
 
-	resolveServerURL(cfg, false)
+	resolveServerURL(context.Background(), cfg, false)
 
 	if !saved {
 		t.Fatalf("no election was cached at all; cfg.Region = %q", cfg.Region)
@@ -56,7 +57,7 @@ func TestResolveServerURL_CompleteElectionIsNotProvisional(t *testing.T) {
 
 	origFetch, origSave := fetchRemoteRegionsFn, saveRegionCacheFn
 	defer func() { fetchRemoteRegionsFn, saveRegionCacheFn = origFetch, origSave }()
-	fetchRemoteRegionsFn = func(*config.ClientConfig) {}
+	fetchRemoteRegionsFn = func(context.Context, *config.ClientConfig) {}
 
 	var gotProvisional, saved bool
 	saveRegionCacheFn = func(_, _ string, provisional bool, _ []string) {
@@ -68,7 +69,7 @@ func TestResolveServerURL_CompleteElectionIsNotProvisional(t *testing.T) {
 		Regions:   map[string]string{"eu": euSrv.URL},
 	}
 
-	resolveServerURL(cfg, false)
+	resolveServerURL(context.Background(), cfg, false)
 
 	if !saved {
 		t.Fatalf("no election was cached at all; cfg.Region = %q", cfg.Region)

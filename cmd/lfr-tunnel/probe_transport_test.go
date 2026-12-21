@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -89,7 +90,7 @@ func TestTheProbeDoesNotReuseTheIncumbentsWarmConnection(t *testing.T) {
 		t.Fatalf("setup: expected the warm-up to open exactly 1 connection, got %d", afterWarm)
 	}
 
-	probeFastestRegion(map[string]string{
+	probeFastestRegion(context.Background(), map[string]string{
 		"incumbent": incumbent.URL,
 		"rival":     rival.URL,
 	})
@@ -122,10 +123,10 @@ func TestTheProbeLeavesNothingPooledForTheNextElection(t *testing.T) {
 	b := newCountingServer(t)
 	regions := map[string]string{"a": a.URL, "b": b.URL}
 
-	probeFastestRegion(regions)
+	probeFastestRegion(context.Background(), regions)
 	firstA, firstB := a.accepted(), b.accepted()
 
-	probeFastestRegion(regions)
+	probeFastestRegion(context.Background(), regions)
 	secondA, secondB := a.accepted()-firstA, b.accepted()-firstB
 
 	if secondA != 1 || secondB != 1 {

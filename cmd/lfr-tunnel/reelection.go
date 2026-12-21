@@ -151,7 +151,7 @@ func startNodeSetWatcher(ctx context.Context, cancel context.CancelFunc, engine 
 				if !engine.ConsumeNodeSetChange() {
 					continue
 				}
-				target := chooseReelectionTarget(serverURL, requestedRegion, engine)
+				target := chooseReelectionTarget(ctx, serverURL, requestedRegion, engine)
 				if target == nil {
 					continue
 				}
@@ -176,7 +176,10 @@ const fieldMoveCause = "cause"
 
 // chooseReelectionTarget decides where, if anywhere, this client should move now that the roster
 // has changed. Returns nil for "stay put", which is the answer in every doubtful case.
-func chooseReelectionTarget(currentURL, requestedRegion string, engine *client.InterceptorEngine) *reelectionTarget {
+//
+// ctx is the session's: a session that ends mid-election has nowhere to move from, so the fetch
+// and the probe stop with it and the answer is nil (#2719).
+func chooseReelectionTarget(ctx context.Context, currentURL, requestedRegion string, engine *client.InterceptorEngine) *reelectionTarget {
 	if remaining, throttled := reelection.throttled(); throttled {
 		engine.LogEvent("info", "node_set_move_declined", map[string]any{
 			fieldMoveCause: "throttled",
@@ -189,8 +192,8 @@ func chooseReelectionTarget(currentURL, requestedRegion string, engine *client.I
 	// reads cfg, and fetchRemoteRegions replaces cfg.Regions wholesale. Sharing it would be a
 	// data race on the map the session is using to decide where it can fail over to.
 	roster := &config.ClientConfig{ServerURL: currentURL}
-	fetchRemoteRegionsFn(roster)
-	if len(roster.Regions) == 0 {
+	fetchRemoteRegionsFn(ctx, roster)
+	if ctx.Err() != nil || len(roster.Regions) == 0 {
 		return nil
 	}
 	// A gateway we deliberately left is not one to move to just because it is advertised
@@ -215,7 +218,10 @@ func chooseReelectionTarget(currentURL, requestedRegion string, engine *client.I
 		}
 	}
 
-	rtts, unreachable := probeRegionLatencies(candidates)
+	rtts, unreachable := probeRegionLatencies(ctx, candidates)
+	if ctx.Err() != nil {
+		return nil
+	}
 	reportProbeResults(rtts, unreachable)
 
 	best := fastestRegion(rtts)

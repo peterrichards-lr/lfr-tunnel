@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,7 +22,7 @@ func TestProbeFastestRegionReportsUnreachable(t *testing.T) {
 	downURL := down.URL
 	down.Close()
 
-	best, unreachable := probeFastestRegion(map[string]string{"eu": up.URL, "us": downURL})
+	best, unreachable := probeFastestRegion(context.Background(), map[string]string{"eu": up.URL, "us": downURL})
 
 	if best != "eu" {
 		t.Errorf("expected the reachable region to be elected, got %q", best)

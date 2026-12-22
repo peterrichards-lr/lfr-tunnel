@@ -41,6 +41,10 @@ var hookTimeout = 15 * time.Second
 // open after their parent is dead, so cmd.Wait blocks forever. WaitDelay force-closes them
 // (see exec.Cmd.WaitDelay), which is what actually makes "bounded at 15s" true.
 //
+// Since #2727 an ended hook takes its whole process tree with it, which closes the pipes too; this
+// remains the bound for a descendant that escaped the tree (setsid on Unix; on Windows, one started
+// before the hook joined its job object).
+//
 // One second, not the five it was (#2722). CommandContext kills only the shell, so a script
 // hook whose own children (curl, sleep, a second script) are still running holds the pipes
 // open, and a stop ended such a hook only after this whole delay -- most of the six seconds
@@ -80,6 +84,8 @@ func ExecuteHookContext(parent context.Context, event string, hookCmd string, en
 
 	cmd := hookCommand(ctx, hookCmd)
 	cmd.WaitDelay = hookWaitDelay
+	// Ending the hook -- timeout or stop -- ends everything it started, not only the shell (#2727).
+	tree := osutil.EndTreeOnCancel(cmd)
 
 	// Inherit system environment variables and append LFT_* context
 	cmd.Env = os.Environ()
@@ -88,7 +94,7 @@ func ExecuteHookContext(parent context.Context, event string, hookCmd string, en
 		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 	}
 
-	out, err := cmd.CombinedOutput()
+	out, err := tree.CombinedOutput()
 	if err != nil {
 		if parent.Err() != nil {
 			slog.Info(fmt.Sprintf("[Client Hook] Ended the %s hook early: the client is stopping.", event))
@@ -104,6 +110,16 @@ func ExecuteHookContext(parent context.Context, event string, hookCmd string, en
 
 	slog.Info(fmt.Sprintf("[Client Hook] Successfully completed %s hook.", event))
 	return nil
+}
+
+// EndRunningHooks ends every hook still running, with everything each one started (#2727), and
+// returns how many it ended. The client calls it when it is told to stop.
+//
+// A hook's cancel already does this for the session loop's hooks, but not for warning_received,
+// which runs with no stop context. And on Unix a hook leads a process group of its own, so Ctrl+C
+// at the terminal no longer reaches it directly: without this, a hook could outlive the client.
+func EndRunningHooks() int {
+	return osutil.EndAllTrees()
 }
 
 // hookCommand builds the process for one hook. On Windows it runs without a console window

@@ -420,3 +420,131 @@ func TestExecuteHookContext_StopEndsAForkingHookPromptly(t *testing.T) {
 		t.Errorf("a hook ended by the stop was reported as failing: %v", err)
 	}
 }
+
+// markerHook returns a hook that starts a background child, which writes started at once and
+// marker about two seconds later; the hook then either exits at once (keepRunning false) or runs
+// on for 30 seconds. The child's output goes nowhere, so on Unix it never holds the hook's output
+// pipes. (On Windows cmd.exe hands the child its inheritable pipe handles regardless.)
+func markerHook(t *testing.T, keepRunning bool) (hookCmd, started, marker string) {
+	t.Helper()
+	dir := t.TempDir()
+	started = filepath.Join(dir, "child-started")
+	marker = filepath.Join(dir, "child-ran")
+	if runtime.GOOS == "windows" {
+		child := filepath.Join(dir, "child.cmd")
+		script := "@type nul > " + started + "\r\n@ping -n 3 127.0.0.1 >nul\r\n@type nul > " + marker + "\r\n"
+		if err := os.WriteFile(child, []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hookCmd = "start /b " + child + " >nul 2>&1"
+		if keepRunning {
+			hookCmd += " & ping -n 30 127.0.0.1 >nul"
+		}
+		return hookCmd, started, marker
+	}
+	hookCmd = "(touch '" + started + "'; sleep 2; touch '" + marker + "') >/dev/null 2>&1 &"
+	if keepRunning {
+		hookCmd += " sleep 30"
+	}
+	return hookCmd, started, marker
+}
+
+// waitForFile polls for path, so a test ends the hook only once its child really exists: ended
+// before then, there is no child to outlive it, and the test would pass on the old code.
+func waitForFile(t *testing.T, path string, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the hook's child never started (no %s after %s)", filepath.Base(path), within)
+}
+
+// assertChildNeverRan waits past the moment the hook's background child would have written its
+// marker, and fails if it did: the child outlived the hook that was ended.
+func assertChildNeverRan(t *testing.T, marker string) {
+	t.Helper()
+	time.Sleep(3500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the hook was ended, but a child it had started ran on and did its work afterwards")
+	}
+}
+
+// #2727: a stop ended the hook's shell and nothing else. Whatever the script had started ran on,
+// against a tunnel that had since stopped.
+func TestExecuteHookContext_StopEndsTheHooksChildrenToo(t *testing.T) {
+	hookCmd, started, marker := markerHook(t, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ExecuteHookContext(ctx, HookStopping, hookCmd, nil) }()
+	waitForFile(t, started, 5*time.Second)
+	cancel()
+
+	if err := <-result; err != nil {
+		t.Errorf("a hook ended by the stop was reported as failing: %v", err)
+	}
+	assertChildNeverRan(t, marker)
+}
+
+// #2727: the same for the timeout, the path that predates #2722.
+func TestExecuteHook_TimeoutEndsTheHooksChildrenToo(t *testing.T) {
+	defer shortenHookBounds(t, time.Second, hookWaitDelay)()
+	hookCmd, started, marker := markerHook(t, true)
+
+	if err := ExecuteHook(HookStarted, hookCmd, nil); err == nil {
+		t.Error("a hook ended by its timeout was not reported as timing out")
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("the hook's child had not started when the timeout ended the hook; nothing was tested")
+	}
+	assertChildNeverRan(t, marker)
+}
+
+// #2727: warning_received runs with no stop context, and on Unix a hook's process group is out of
+// reach of Ctrl+C at the terminal. The client's stop ends it through EndRunningHooks.
+func TestEndRunningHooks_EndsAHookWithNoStopContext(t *testing.T) {
+	hookCmd, started, marker := markerHook(t, true)
+	returned := make(chan error, 1)
+	go func() { returned <- ExecuteHook(HookWarningReceived, hookCmd, nil) }()
+	waitForFile(t, started, 5*time.Second)
+
+	if n := EndRunningHooks(); n != 1 {
+		t.Errorf("EndRunningHooks ended %d hooks, want the 1 running", n)
+	}
+	select {
+	case err := <-returned:
+		if err == nil {
+			t.Error("a hook ended by EndRunningHooks was reported as having succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the hook ran on after EndRunningHooks")
+	}
+	assertChildNeverRan(t, marker)
+	if n := EndRunningHooks(); n != 0 {
+		t.Errorf("a finished hook was still counted as running: EndRunningHooks ended %d", n)
+	}
+}
+
+// BOUNDING: only an ended hook takes its children with it. One that exits by itself keeps the
+// background process it deliberately started.
+func TestExecuteHook_AHookThatExitsKeepsItsBackgroundChild(t *testing.T) {
+	hookCmd, _, marker := markerHook(t, false)
+
+	// Not asserted: on Windows the child holds the inherited output pipe, so the hook is reported
+	// as "WaitDelay expired". What matters here is the child.
+	if err := ExecuteHook(HookStarted, hookCmd, nil); err != nil {
+		t.Logf("the hook returned %v", err)
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Error("a hook that exited normally lost the background child it started")
+}

@@ -614,9 +614,17 @@ with. Values that are not knowable for that event are empty (or `0`):
 * **A hook is bounded at 15 seconds.** After that it is killed and the client carries on. The
   bound covers a hook that backgrounds a child as well, so a stray `&` cannot wedge the
   client: the client stops waiting for the hook's output a second after it is killed.
-* **Stopping the client ends a running session hook.** A `-stop` or Ctrl+C kills a
-  `stopping`, `stopped`, `starting` or `started` hook that is still running, the same way the
-  15-second bound does, and no further hook starts. A hook therefore cannot hold up a stop
+* **Ending a hook ends everything it started.** When the 15-second bound or a stop ends a
+  hook, any process it started goes with it: a `curl`, a second script, a backgrounded `&` job.
+  None of it carries on to finish its work against a tunnel that has since moved or stopped.
+  A hook that exits by itself keeps any background process it deliberately started. (On macOS
+  and Linux a descendant that detaches itself with `setsid` escapes.)
+* **A hook cannot prompt at the terminal.** On macOS and Linux a hook runs in a process group
+  of its own, so one that waits for input on the terminal (a `sudo` password, an `ssh` host
+  key question) is stopped until the bound ends it. Give a hook everything it needs up front.
+* **Stopping the client ends every running hook.** A `-stop` or Ctrl+C ends a hook that is
+  still running, `warning_received` included, the same way the 15-second bound does, and no
+  further hook starts. A hook therefore cannot hold up a stop
   long enough for `-stop` to force-kill the client before it signs off from its gateway. It
   also means a `started` hook may not run, or may be cut short, for a session established at
   the moment you stop the client. A hook ended by a stop is not logged as a failure.
@@ -685,4 +693,4 @@ Bodies are capped at 10 KB each. Prefer the Inspector at `http://localhost:4040`
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-21* | *Last Reviewed: 2026-12-21*
+*Last Updated: 2026-12-22* | *Last Reviewed: 2026-12-22*

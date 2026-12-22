@@ -700,6 +700,12 @@ func main() {
 		// applySession commits through. A failover that finishes now is refused and signs its
 		// own session off, rather than being committed behind the deregister's back (#2721).
 		serverURL, token, _ := session.beginStop()
+		// Then end any hook still running, and whatever it started (#2727). A session-loop hook
+		// is ended by the stop above, but warning_received has no stop context, and on Unix a
+		// hook is in a process group of its own that Ctrl+C at the terminal does not reach.
+		if n := client.EndRunningHooks(); n > 0 {
+			slog.Info(fmt.Sprintf("[Client Hook] Ended %d running hook(s): the client is stopping.", n))
+		}
 
 		// Proactively tell the gateway we're disconnecting so it cleans up our lease (and
 		// runs any vanity domain hook removal) right away, instead of waiting for its

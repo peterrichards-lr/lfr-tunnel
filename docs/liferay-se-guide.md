@@ -385,6 +385,27 @@ Releases only when the gateway cannot be reached.
 
 ---
 
+## If Pages Get HTTP 429 (Too Many Requests)
+
+Each tunnel has a rate limit, applied by the gateway serving it. On the hosted gateways it is
+**100 requests a second per tunnel**, and a tunnel can spend up to ten seconds' worth (1,000
+requests) at once, enough for several cold DXP page loads together (#2732). A 429 from the
+tunnel carries `Retry-After: 1`.
+
+Ordinary use, even a handful of people clicking around a DXP site, stays well inside that. What
+can exceed it is sustained parallel load: a browser test suite running several workers against
+the site for minutes, or a load test.
+
+* **Run fewer workers.** A suite that passes with one worker and hits 429s with four is
+  exceeding the sustained rate, not the burst.
+* **Ask for an override.** A gateway admin can raise the limit of a running tunnel from its
+  details in the portal (the rate limit override). It lasts for that tunnel's session.
+* **`rate_limit` in your client config can only lower it.** The gateway caps what you ask for
+  at your account's limit and its own ceiling (see
+  [Client configuration](client_configuration.md)).
+
+---
+
 ## Alternative Sharing Providers (ngrok, cloudflared)
 
 If you need to share your local environment using an alternative provider, Liferay employees can also use **ngrok** or **Cloudflare Tunnels (cloudflared)** alongside `lfr-tunnel`.
@@ -474,4 +495,4 @@ Ngrok is a popular commercial tunnel provider. Note that running raw unsigned ng
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-15* | *Last Reviewed: 2026-12-15*
+*Last Updated: 2026-12-23* | *Last Reviewed: 2026-12-23*

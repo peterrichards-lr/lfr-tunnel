@@ -2,6 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -83,4 +87,47 @@ func (s *Server) startRateLimiterCleaner(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// refuseOverAPIRateLimit enforces the per-address limit on the gateway's own API, with the
+// auto-ban behind it, and reports whether it answered the request. Only for the gateway's own
+// hosts (#2732): it used to run before the host was known, so a tunnelled site's /api/ paths --
+// a Liferay site's /api/jsonws, an app's own REST API -- were held to the gateway's 10 requests a
+// second per visitor, and a busy visitor could be auto-banned from the whole fleet for using the
+// site they were sent to. A tunnel is limited by its own per-tunnel rate limit instead.
+func (s *Server) refuseOverAPIRateLimit(w http.ResponseWriter, r *http.Request, ip string) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/") || s.cfg.DisableAPIRateLimit {
+		return false
+	}
+	limiter := s.getRateLimiter(ip)
+	if limiter.Allow() {
+		return false
+	}
+	vCount := s.recordViolation(ip)
+
+	if vCount >= 50 {
+		// Auto-ban. The threshold means 50 violations within violationWindow of each
+		// other, rather than 50 accumulated over the life of the process (#1327), and
+		// the ban itself expires and escalates for repeat offenders (#1353).
+		reason := "Auto-banned by Rate Limiter for DDOS"
+		expiresAt, banned := s.applyAutoBan(ip, reason)
+		if banned {
+			slog.Info(fmt.Sprintf("[Defense] Auto-banning IP %s after %d violations within %v, %s",
+				ip, vCount, violationWindow, describeBanDuration(expiresAt)))
+			s.BroadcastBlacklistUpdate("add", ip, expiresAt)
+			if s.db != nil {
+				s.writeAudit("system", "ip.blacklisted", "ip", ip, reason, r)
+				body, _err := s.renderNotificationTemplate("en", "admin_ip_autobanned.txt", map[string]interface{}{"IP": ip})
+				_ = _err //nolint:errcheck
+				s.sendAdminAlert("alert_notify_blacklist", "LFR Tunnel Alert: IP Auto-Banned", body)
+			}
+
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return true
+		}
+	}
+
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+	return true
 }

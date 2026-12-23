@@ -184,10 +184,12 @@ else
   fail "platform_sensitive is never written to GITHUB_OUTPUT -- the gate would always be false"
 fi
 
-if grep -qE "needs\.changes\.outputs\.platform_sensitive == 'true'" "$CI"; then
-  pass "the Test Suite matrix consumes platform_sensitive"
+# Since #2740 it is consumed through scripts/ci-suite-legs.sh, whose answer the test job reads
+# as suite_legs. test-ci-suite-legs.sh covers that half; this one only checks the hand-over.
+if grep -qE 'PLATFORM_SENSITIVE="\$PLATFORM_SENSITIVE" \./scripts/ci-suite-legs\.sh' "$CI"; then
+  pass "platform_sensitive is handed to ci-suite-legs.sh, which the Test Suite matrix reads"
 else
-  fail "nothing reads needs.changes.outputs.platform_sensitive -- the filter is computed and discarded"
+  fail "platform_sensitive is not handed to scripts/ci-suite-legs.sh -- the filter is computed and discarded"
 fi
 
 # 8. It must stay a STEP-level condition on the matrix job. A job-level `if:` on a matrix job

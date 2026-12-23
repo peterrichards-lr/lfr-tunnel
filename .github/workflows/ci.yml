@@ -36,6 +36,9 @@ jobs:
       hooks: ${{ steps.filter.outputs.hooks }}
       docs: ${{ steps.filter.outputs.docs }}
       platform_sensitive: ${{ steps.filter.outputs.platform_sensitive }}
+      # Per Test Suite leg: does it run the suite, and if not, why not (#2740). JSON, decided by
+      # scripts/ci-suite-legs.sh -- see the test job for the two places it is read.
+      suite_legs: ${{ steps.filter.outputs.suite_legs }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -44,8 +47,17 @@ jobs:
 
       - name: Determine which areas changed
         id: filter
+        env:
+          # Inputs to scripts/ci-suite-legs.sh (#2740), passed as env rather than interpolated.
+          EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
+
+          # Every leg runs the suite on its own OS. A literal, not the script, so failing open
+          # cannot itself fail.
+          ALL_LEGS='{"ubuntu-latest":{"run":true,"why":""},"macos-latest":{"run":true,"why":""},"windows-latest":{"run":true,"why":""}}'
 
           run_everything() {
             echo "$1"
@@ -56,6 +68,7 @@ jobs:
               echo "hooks=true"
               echo "docs=true"
               echo "platform_sensitive=true"
+              echo "suite_legs=$ALL_LEGS"
             } >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -271,6 +284,18 @@ jobs:
           echo "hooks=$HOOKS" | tee -a "$GITHUB_OUTPUT"
           echo "docs=$DOCS" | tee -a "$GITHUB_OUTPUT"
           echo "platform_sensitive=$PLATFORM_SENSITIVE" | tee -a "$GITHUB_OUTPUT"
+
+          # Fail open: if the script errors, or its answer is not exactly the three legs each with
+          # a boolean `run`, every leg runs. Checking the shape and not only "is JSON" matters: a
+          # missing key reads as null, which routes the leg to ubuntu-latest AND skips the suite --
+          # every leg green, nothing tested.
+          SUITE_LEGS=$(GO="$GO" PLATFORM_SENSITIVE="$PLATFORM_SENSITIVE" ./scripts/ci-suite-legs.sh) || SUITE_LEGS=""
+          if ! jq -e '(keys | sort) == ["macos-latest", "ubuntu-latest", "windows-latest"]
+                      and all(.[]; (.run | type) == "boolean")' >/dev/null 2>&1 <<<"$SUITE_LEGS"; then
+            echo "::warning::ci-suite-legs.sh gave no usable answer -- every leg runs the suite."
+            SUITE_LEGS="$ALL_LEGS"
+          fi
+          echo "suite_legs=$SUITE_LEGS" | tee -a "$GITHUB_OUTPUT"
 
   # Notices a functional change that arrives without a test (#1660).
   #
@@ -800,7 +825,12 @@ jobs:
   test:
     name: Test Suite
     needs: changes
-    runs-on: ${{ matrix.os }}
+    # A leg that runs the suite gets its own OS; a no-op leg runs on ubuntu-latest (#2740). The
+    # check run is still named after matrix.os, so `Test Suite (macos-latest)` reports either way
+    # -- runs-on does not name it. Before this, a no-op macOS leg still queued for a Mac runner,
+    # and during the macOS arm64 shortage of Dec 2026 it was cancelled after 15 minutes and took
+    # CI Gate down with it on PRs that had nothing for macOS to test.
+    runs-on: ${{ fromJSON(needs.changes.outputs.suite_legs)[matrix.os].run && matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       # Every leg is always GENERATED, even when it has nothing to do, and that is deliberate
@@ -813,26 +843,21 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
       # ubuntu-latest always carries the suite. macOS and Windows re-prove it only when the diff
-      # could actually behave differently there -- see platform_sensitive in the changes job.
+      # could actually behave differently there -- see platform_sensitive in the changes job --
+      # and macOS not on a Dependabot PR (#2740). Decided once, in scripts/ci-suite-legs.sh, so
+      # this and runs-on above cannot disagree.
       # Measured: a no-op leg costs 3-10s, a real one 77-235s, so this is most of the cost of
       # the two extra legs without giving up the contexts or the pre-merge coverage.
-      RUN_SUITE: ${{ needs.changes.outputs.go == 'true'
-                     && (matrix.os == 'ubuntu-latest'
-                         || needs.changes.outputs.platform_sensitive == 'true') }}
+      RUN_SUITE: ${{ fromJSON(needs.changes.outputs.suite_legs)[matrix.os].run }}
+      NO_OP_REASON: ${{ fromJSON(needs.changes.outputs.suite_legs)[matrix.os].why }}
     steps:
-      # Not a silent green: say which it was, so a skip is distinguishable from a pass in the
-      # log rather than only by reading the workflow.
+      # Not a silent green: say which it was, and which runner it was on, so a skip is
+      # distinguishable from a pass in the log rather than only by reading the workflow.
       - name: Report why this leg is a no-op
         if: env.RUN_SUITE != 'true'
         run: |
-          if [ "${{ needs.changes.outputs.go }}" != "true" ]; then
-            echo "No Go, Makefile, script, workflow, Dockerfile or tests/ changes -- nothing to test."
-          else
-            echo "Go changed, but nothing platform-specific did, so ${{ matrix.os }} would only"
-            echo "re-prove what the ubuntu-latest leg is already proving on this same commit."
-            echo "The full matrix still runs on master pushes, on tags, and whenever a"
-            echo "platform-sensitive path changes -- see platform_sensitive in the changes job."
-          fi
+          echo "${{ matrix.os }} leg: no-op, on a ${RUNNER_OS} runner."
+          echo "$NO_OP_REASON"
         shell: bash
 
       - name: Checkout Code

@@ -36,6 +36,7 @@ jobs:
       hooks: ${{ steps.filter.outputs.hooks }}
       docs: ${{ steps.filter.outputs.docs }}
       platform_sensitive: ${{ steps.filter.outputs.platform_sensitive }}
+      mac_sensitive: ${{ steps.filter.outputs.mac_sensitive }}
       # Per Test Suite leg: does it run the suite, and if not, why not (#2740). JSON, decided by
       # scripts/ci-suite-legs.sh -- see the test job for the two places it is read.
       suite_legs: ${{ steps.filter.outputs.suite_legs }}
@@ -68,6 +69,7 @@ jobs:
               echo "hooks=true"
               echo "docs=true"
               echo "platform_sensitive=true"
+              echo "mac_sensitive=true"
               echo "suite_legs=$ALL_LEGS"
             } >> "$GITHUB_OUTPUT"
             exit 0
@@ -116,7 +118,7 @@ jobs:
           # which is where a checker script belongs; having it here meant editing a Node
           # linter triggered the Go suite on three operating systems AND the 14-minute E2E
           # job. ^tests/ stays: those harnesses exercise the binaries.
-          if echo "$CHANGED" | grep -qE '\.go$|^go\.(mod|sum)$|^Makefile$|^tests/|^\.github/workflows/|^Dockerfile$|^cmd/'; then
+          if grep -qE '\.go$|^go\.(mod|sum)$|^Makefile$|^tests/|^\.github/workflows/|^Dockerfile$|^cmd/' <<<"$CHANGED"; then
             GO=true
           else
             GO=false
@@ -133,13 +135,13 @@ jobs:
           # exercises, not merely data: applyTranslations() assigns innerText over every
           # [data-i18n] element (dashboard.js:19), and portal_heading_anchors.spec.ts drives
           # exactly that to prove a heading's copy-link survives it.
-          if echo "$CHANGED" | grep -qE '^ui/|^pkg/server/static/|^pkg/server/dashboard\.html$|^pkg/server/i18n/|^\.github/workflows/'; then
+          if grep -qE '^ui/|^pkg/server/static/|^pkg/server/dashboard\.html$|^pkg/server/i18n/|^\.github/workflows/' <<<"$CHANGED"; then
             UI=true
           else
             UI=false
           fi
 
-          if echo "$CHANGED" | grep -qE '\.sh$|^\.github/workflows/'; then
+          if grep -qE '\.sh$|^\.github/workflows/' <<<"$CHANGED"; then
             SHELL_CHANGED=true
           else
             SHELL_CHANGED=false
@@ -201,7 +203,7 @@ jobs:
           # otherwise run before reaching master (#2383). The drift check also
           # reads TEMPLATE_REF.md's stamp and path mapping.
           # README.md is one of the two landing pages check-docs-routing.py guards (#2385).
-          if echo "$CHANGED" | grep -qE '^docs/|^README\.md$|^mkdocs\.yml$|^requirements-dev\.txt$|^overrides/|^scripts/mkdocs_github_alerts\.py$|^scripts/check_docs_rendered\.py$|^scripts/check_template_drift\.py$|^scripts/check_docs_review\.py$|^\.agents/TEMPLATE_REF\.md$|^scripts/check-docs-routing\.py$|^\.github/workflows/'; then
+          if grep -qE '^docs/|^README\.md$|^mkdocs\.yml$|^requirements-dev\.txt$|^overrides/|^scripts/mkdocs_github_alerts\.py$|^scripts/check_docs_rendered\.py$|^scripts/check_template_drift\.py$|^scripts/check_docs_review\.py$|^\.agents/TEMPLATE_REF\.md$|^scripts/check-docs-routing\.py$|^\.github/workflows/' <<<"$CHANGED"; then
             DOCS=true
           else
             DOCS=false
@@ -272,10 +274,38 @@ jobs:
           #
           # Anything that is not a pull_request -- a master push or a tag -- always gets the
           # full matrix, so a platform regression cannot reach a release unproven.
-          if [ "${{ github.event_name }}" != "pull_request" ] || echo "$CHANGED" | grep -qE '^Makefile$|^go\.(mod|sum)$|^\.github/workflows/|^scripts/|^cmd/lfr-tunnel/|^pkg/client/|^pkg/config/|^pkg/gui/|^pkg/mcp/|^pkg/osutil/|^pkg/proxyutil/|^pkg/regionvocab/|^pkg/server/|_(windows|darwin|linux|unix)(_test)?\.go$|dns_hook'; then
+          if [ "${{ github.event_name }}" != "pull_request" ] || grep -qE '^Makefile$|^go\.(mod|sum)$|^\.github/workflows/|^scripts/|^cmd/lfr-tunnel/|^pkg/client/|^pkg/config/|^pkg/gui/|^pkg/mcp/|^pkg/osutil/|^pkg/proxyutil/|^pkg/regionvocab/|^pkg/server/|_(windows|darwin|linux|unix|other)(_test)?\.go$|dns_hook' <<<"$CHANGED"; then
             PLATFORM_SENSITIVE=true
           else
             PLATFORM_SENSITIVE=false
+          fi
+
+          # mac_sensitive (#2748): the NARROWER list that decides the macOS leg on a pull request.
+          # platform_sensitive above stays as it is for Windows, where #2022/#2029 showed pkg/server
+          # and friends do break. macOS differs from the ubuntu-latest leg only where code is
+          # darwin-specific -- generic Unix behaviour is already proven on Linux, same commit:
+          #   cmd/lfr-tunnel/ pkg/client/ pkg/gui/ pkg/osutil/  the client and its OS layer: every
+          #                                 runtime.GOOS == "darwin" branch outside pkg/ops,
+          #                                 systray, the launchd service installer
+          #   _darwin/_linux/_unix/_other   build-constrained files: each compiles on some legs and
+          #                                 not others, and a _linux file means darwin takes another
+          #                                 path -- possibly none, a compile break only macOS sees,
+          #                                 since no PR job typechecks GOOS=darwin
+          #   go.mod / go.sum               a dependency can carry darwin-only code
+          #   Makefile, with-test-lock.sh   what `make test` runs on the Mac, under bash 3.2
+          #   ci.yml, ci-suite-legs.sh      the leg's own definition
+          # Every path here must also be platform_sensitive: ci-suite-legs.sh checks that first, so
+          # a mac-only entry would be dead. The test asserts it. Push/tag/dispatch get true, so
+          # master always runs the full macOS leg.
+          #
+          # Here-strings, not `echo | grep -q`, in every filter in this step: under pipefail a large
+          # diff makes grep -q exit on its first match, echo takes SIGPIPE, and the match reads as
+          # a miss -- false, which skips jobs on exactly the biggest PRs (#2290's class).
+          # tests/hooks/test-ci-suite-legs.sh pins which paths must and must not match.
+          if [ "${{ github.event_name }}" != "pull_request" ] || grep -qE '^Makefile$|^go\.(mod|sum)$|^\.github/workflows/ci\.yml$|^scripts/(ci-suite-legs|with-test-lock)\.sh$|^cmd/lfr-tunnel/|^pkg/client/|^pkg/gui/|^pkg/osutil/|_(darwin|linux|unix|other)(_test)?\.go$' <<<"$CHANGED"; then
+            MAC_SENSITIVE=true
+          else
+            MAC_SENSITIVE=false
           fi
 
           echo "go=$GO"    | tee -a "$GITHUB_OUTPUT"
@@ -284,12 +314,13 @@ jobs:
           echo "hooks=$HOOKS" | tee -a "$GITHUB_OUTPUT"
           echo "docs=$DOCS" | tee -a "$GITHUB_OUTPUT"
           echo "platform_sensitive=$PLATFORM_SENSITIVE" | tee -a "$GITHUB_OUTPUT"
+          echo "mac_sensitive=$MAC_SENSITIVE" | tee -a "$GITHUB_OUTPUT"
 
           # Fail open: if the script errors, or its answer is not exactly the three legs each with
           # a boolean `run`, every leg runs. Checking the shape and not only "is JSON" matters: a
           # missing key reads as null, which routes the leg to ubuntu-latest AND skips the suite --
           # every leg green, nothing tested.
-          SUITE_LEGS=$(GO="$GO" PLATFORM_SENSITIVE="$PLATFORM_SENSITIVE" ./scripts/ci-suite-legs.sh) || SUITE_LEGS=""
+          SUITE_LEGS=$(GO="$GO" PLATFORM_SENSITIVE="$PLATFORM_SENSITIVE" MAC_SENSITIVE="$MAC_SENSITIVE" ./scripts/ci-suite-legs.sh) || SUITE_LEGS=""
           if ! jq -e '(keys | sort) == ["macos-latest", "ubuntu-latest", "windows-latest"]
                       and all(.[]; (.run | type) == "boolean")' >/dev/null 2>&1 <<<"$SUITE_LEGS"; then
             echo "::warning::ci-suite-legs.sh gave no usable answer -- every leg runs the suite."
@@ -844,7 +875,8 @@ jobs:
     env:
       # ubuntu-latest always carries the suite. macOS and Windows re-prove it only when the diff
       # could actually behave differently there -- see platform_sensitive in the changes job --
-      # and macOS not on a Dependabot PR (#2740). Decided once, in scripts/ci-suite-legs.sh, so
+      # macOS on a PR only when darwin-specific code changed (mac_sensitive, #2748), and never on
+      # a Dependabot PR (#2740). Decided once, in scripts/ci-suite-legs.sh, so
       # this and runs-on above cannot disagree.
       # Measured: a no-op leg costs 3-10s, a real one 77-235s, so this is most of the cost of
       # the two extra legs without giving up the contexts or the pre-merge coverage.

@@ -21,6 +21,8 @@
 # Inputs, all from the environment:
 #   GO                  "true" when Go-relevant paths changed (the `go` filter output)
 #   PLATFORM_SENSITIVE  "true" when the diff could behave differently per OS
+#   MAC_SENSITIVE       "true" when the diff touches darwin-specific code (#2748); narrower,
+#                       and consulted for the macOS leg only
 #   EVENT_NAME          github.event_name
 #   PR_AUTHOR           github.event.pull_request.user.login (empty when not a PR)
 #   ACTOR               github.actor -- whose push triggered the run; a re-run keeps it
@@ -43,6 +45,7 @@ is_false() { [ "${1:-}" = "false" ]; }
 
 GO="${GO:-true}"
 PLATFORM_SENSITIVE="${PLATFORM_SENSITIVE:-true}"
+MAC_SENSITIVE="${MAC_SENSITIVE:-true}"
 EVENT_NAME="${EVENT_NAME:-}"
 PR_AUTHOR="${PR_AUTHOR:-}"
 ACTOR="${ACTOR:-}"
@@ -67,6 +70,12 @@ leg() {
   fi
   if is_false "$PLATFORM_SENSITIVE"; then
     echo "Go changed, but nothing platform-specific did, so $os would only re-prove what the ubuntu-latest leg is already proving on this same commit. The full matrix still runs on master pushes, on tags, and whenever a platform-sensitive path changes -- see platform_sensitive in the changes job."
+    return
+  fi
+  # #2748: macOS differs from Linux only where code is darwin-specific. Windows keeps the wider
+  # platform_sensitive rule above.
+  if [ "$os" = "macos-latest" ] && is_false "$MAC_SENSITIVE"; then
+    echo "Nothing darwin-specific changed (the client, its OS layer, _darwin/_unix/_other files, go.mod, the Makefile or this leg's definition), so macOS would only re-prove what the ubuntu-latest leg is already proving on this same commit. The master push after the merge runs the full macOS leg -- see mac_sensitive in the changes job (#2748)."
     return
   fi
   echo true

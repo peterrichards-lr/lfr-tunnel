@@ -219,6 +219,17 @@ func (p *ProxyHandler) RemoveRateLimiter(host string) {
 	p.limiters.Delete(host)
 }
 
+// tunnelBurstSeconds is how many seconds' worth of a tunnel's rate limit it may spend at once
+// (#2732). The limit is a sustained rate; the burst is what a page load spends.
+//
+// It was two seconds' worth. A Liferay DXP page fetches dozens to a couple of hundred JS, CSS
+// and font files on a cold load, all at once, so at the fleet's 100 requests a second two people
+// loading pages together -- or one browser test suite with two workers -- ran the bucket dry and
+// got 429 for the sign-in request or the core JavaScript, leaving the page half loaded. Ten
+// seconds' worth holds several cold page loads at once, while the sustained rate, which is what
+// protects the gateway and the machine behind the tunnel, is unchanged.
+const tunnelBurstSeconds = 10
+
 // getRateLimiter retrieves or creates a rate limiter for a specific lease.
 func (p *ProxyHandler) getRateLimiter(host string, limit int) *rate.Limiter {
 	if limit <= 0 {
@@ -228,14 +239,13 @@ func (p *ProxyHandler) getRateLimiter(host string, limit int) *rate.Limiter {
 	if exists {
 		limiter := limiterInterface.(*rate.Limiter)
 		if limiter.Limit() != rate.Limit(limit) {
-			// Dynamically adjust the rate limit quota and burst size on-the-fly!
+			// The lease's limit changed (an override, a quota throttle): follow it.
 			limiter.SetLimit(rate.Limit(limit))
-			limiter.SetBurst(limit * 2)
+			limiter.SetBurst(limit * tunnelBurstSeconds)
 		}
 		return limiter
 	}
-	// Burst size is twice the limit to allow some small spikes
-	newLimiter := rate.NewLimiter(rate.Limit(limit), limit*2)
+	newLimiter := rate.NewLimiter(rate.Limit(limit), limit*tunnelBurstSeconds)
 	p.limiters.Store(host, newLimiter)
 	return newLimiter
 }
@@ -325,6 +335,9 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if lease.RateLimit > 0 {
 		limiter := p.getRateLimiter(host, lease.RateLimit)
 		if limiter != nil && !limiter.Allow() {
+			// A second is when the bucket has the next tokens back; a browser or client that
+			// honours Retry-After then retries rather than giving up on the resource.
+			w.Header().Set("Retry-After", "1")
 			http.Error(w, "Too Many Requests - Subdomain Rate Limit Exceeded", http.StatusTooManyRequests)
 			return
 		}

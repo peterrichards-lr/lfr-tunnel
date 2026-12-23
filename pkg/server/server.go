@@ -991,39 +991,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// harmless on the rest -- it returns immediately when there is no session cookie.
 	s.slidePortalSession(w, r)
 
-	// 2. Rate Limiting and Auto-Ban for API routes
-	if strings.HasPrefix(r.URL.Path, "/api/") && !s.cfg.DisableAPIRateLimit {
-		limiter := s.getRateLimiter(ip)
-		if !limiter.Allow() {
-			vCount := s.recordViolation(ip)
-
-			if vCount >= 50 {
-				// Auto-ban. The threshold means 50 violations within violationWindow of each
-				// other, rather than 50 accumulated over the life of the process (#1327), and
-				// the ban itself expires and escalates for repeat offenders (#1353).
-				reason := "Auto-banned by Rate Limiter for DDOS"
-				expiresAt, banned := s.applyAutoBan(ip, reason)
-				if banned {
-					slog.Info(fmt.Sprintf("[Defense] Auto-banning IP %s after %d violations within %v, %s",
-						ip, vCount, violationWindow, describeBanDuration(expiresAt)))
-					s.BroadcastBlacklistUpdate("add", ip, expiresAt)
-					if s.db != nil {
-						s.writeAudit("system", "ip.blacklisted", "ip", ip, reason, r)
-						body, _err := s.renderNotificationTemplate("en", "admin_ip_autobanned.txt", map[string]interface{}{"IP": ip})
-						_ = _err //nolint:errcheck
-						s.sendAdminAlert("alert_notify_blacklist", "LFR Tunnel Alert: IP Auto-Banned", body)
-					}
-
-					http.Error(w, "Forbidden", http.StatusForbidden)
-					return
-				}
-			}
-
-			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
-			return
-		}
-	}
-
 	// Extract hostname (strip port)
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -1069,6 +1036,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isControl {
+		// The per-address API limit, and the auto-ban behind it, guard the gateway's own API
+		// and nothing else (#2732): a tunnelled site's /api/ paths are the site's.
+		if s.refuseOverAPIRateLimit(w, r, ip) {
+			return
+		}
+
 		// One portal host (#2476): a page load on another control name goes to the canonical one.
 		if target := s.canonicalPortalRedirect(r, host); target != "" {
 			http.Redirect(w, r, target, http.StatusFound)

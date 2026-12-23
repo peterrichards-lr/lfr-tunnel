@@ -73,6 +73,19 @@ expect "master push of a merged Dependabot bump" true true true -- \
 expect "not a pull_request event, even with Dependabot as author and actor" true true true -- \
   GO=true PLATFORM_SENSITIVE=true EVENT_NAME=workflow_dispatch PR_AUTHOR="$DEPENDABOT" ACTOR="$DEPENDABOT"
 
+# 2b. macOS-sensitive paths (#2748): on a PR, macOS runs only when darwin-specific code changed.
+#     Windows keeps the wider platform_sensitive rule.
+expect "ordinary PR, platform-sensitive but nothing darwin-specific" true false true -- \
+  GO=true PLATFORM_SENSITIVE=true MAC_SENSITIVE=false EVENT_NAME=pull_request PR_AUTHOR=someone ACTOR=someone
+expect "ordinary PR, darwin-specific change" true true true -- \
+  GO=true PLATFORM_SENSITIVE=true MAC_SENSITIVE=true EVENT_NAME=pull_request PR_AUTHOR=someone ACTOR=someone
+expect "not platform-sensitive wins over mac-sensitive" true false false -- \
+  GO=true PLATFORM_SENSITIVE=false MAC_SENSITIVE=true EVENT_NAME=pull_request PR_AUTHOR=someone ACTOR=someone
+expect "MAC_SENSITIVE missing (fail open)" true true true -- \
+  GO=true PLATFORM_SENSITIVE=true EVENT_NAME=pull_request PR_AUTHOR=someone ACTOR=someone
+expect "MAC_SENSITIVE malformed (fail open)" true true true -- \
+  GO=true PLATFORM_SENSITIVE=true MAC_SENSITIVE=no EVENT_NAME=pull_request PR_AUTHOR=someone ACTOR=someone
+
 # 3. Fail open: missing or malformed inputs run more, never less.
 expect "no inputs at all" true true true --
 expect "malformed GO / PLATFORM_SENSITIVE" true true true -- \
@@ -85,6 +98,85 @@ if [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = "1" ] && \
   pass "prints one line of JSON naming exactly the three matrix legs"
 else
   fail "output is not one line of JSON with exactly the three legs: $out"
+fi
+
+echo
+echo "Testing the mac_sensitive path filter (#2748)..."
+
+# Read from the line that sets MAC_SENSITIVE=true, so this tests the filter CI applies rather
+# than a copy that could drift into agreeing with itself.
+MAC_PATTERN=$(grep -B 1 'MAC_SENSITIVE=true' "$CI" | grep -oE "grep -qE '[^']+'" | head -1 | sed "s/grep -qE '//;s/'$//")
+if [ -z "$MAC_PATTERN" ]; then
+  fail "could not find the mac_sensitive filter pattern in $CI"
+else
+  pass "found the mac_sensitive pattern"
+  # Where macOS really differs: every runtime.GOOS == "darwin" branch outside pkg/ops, the
+  # darwin/unix/other build-constrained files, dependencies, and what make test runs on the Mac.
+  MAC_MUST=""
+  for path in \
+    cmd/lfr-tunnel/process_lifecycle.go pkg/client/service_installer.go pkg/client/upgrade.go \
+    pkg/client/process_argv_darwin.go pkg/gui/gui.go pkg/osutil/tree_unix.go pkg/osutil/tree.go \
+    pkg/server/reload_linux.go pkg/server/thing_other.go pkg/db/store_other.go pkg/db/store_linux.go \
+    cmd/lfr-tunneld/reload_unix.go pkg/server/some_darwin.go pkg/config/home_unix_test.go \
+    pkg/client/addrinuse_other.go go.mod go.sum Makefile scripts/with-test-lock.sh \
+    .github/workflows/ci.yml scripts/ci-suite-legs.sh; do
+    if grep -qE "$MAC_PATTERN" <<<"$path"; then
+      pass "macOS-sensitive: $path"
+      MAC_MUST="$MAC_MUST $path"
+    else
+      fail "NOT macOS-sensitive: $path -- a change there would skip the macOS leg on the PR"
+    fi
+  done
+  # Generic code: Linux proves it. These are why the narrower list exists at all.
+  for path in \
+    pkg/server/api.go pkg/server/server_ratelimit.go pkg/config/config.go pkg/mcp/server.go \
+    pkg/db/store.go pkg/ops/deploy.go pkg/proxyutil/forwarded.go \
+    scripts/check-required-contexts.sh .github/workflows/docs.yml docs/quickstart.md \
+    cmd/lfr-tunneld/main.go cmd/lfr-tunnel-ops/main.go pkg/server/reload_windows.go; do
+    if grep -qE "$MAC_PATTERN" <<<"$path"; then
+      fail "macOS-sensitive but should not be: $path -- the macOS leg would run for generic code"
+    else
+      pass "not macOS-sensitive: $path"
+    fi
+  done
+fi
+
+# Every macOS-sensitive path must also be platform_sensitive: ci-suite-legs.sh checks
+# platform_sensitive first, so a path only in the mac list would never run the macOS leg.
+PLATFORM_PATTERN=$(grep -B 1 'PLATFORM_SENSITIVE=true' "$CI" | grep -oE "grep -qE '[^']+'" | head -1 | sed "s/grep -qE '//;s/'$//")
+for path in ${MAC_MUST:-}; do
+  if grep -qE "$PLATFORM_PATTERN" <<<"$path"; then
+    pass "also platform_sensitive: $path"
+  else
+    fail "macOS-sensitive but not platform_sensitive: $path -- ci-suite-legs.sh would skip macOS anyway"
+  fi
+done
+
+# No filter in the step may pipe into grep -q: under pipefail a large diff reads as no match.
+if grep -qF 'echo "$CHANGED" | grep -q' "$CI"; then
+  fail "a path filter pipes \$CHANGED into grep -q -- a large diff would read as a miss (#2290)"
+else
+  pass "the path filters read \$CHANGED from a here-string"
+fi
+
+# Not a pull_request (master push, tag, dispatch) -> always true, so master runs the full leg.
+if grep -qF '[ "${{ github.event_name }}" != "pull_request" ] ||' <<<"$(grep -B 1 'MAC_SENSITIVE=true' "$CI")"; then
+  pass "a non-pull_request run is always mac_sensitive"
+else
+  fail "the != pull_request escape hatch is missing -- a master push could skip the macOS leg"
+fi
+
+if grep -qE '^\s+mac_sensitive: \$\{\{ steps\.filter\.outputs\.mac_sensitive \}\}' "$CI" && \
+   grep -qF 'echo "mac_sensitive=$MAC_SENSITIVE"' "$CI" && \
+   grep -qF 'echo "mac_sensitive=true"' <<<"$(awk '/run_everything\(\) \{/ { inside = 1 } inside { print } inside && /^          \}/ { exit }' "$CI")"; then
+  pass "mac_sensitive is declared and written on both paths"
+else
+  fail "mac_sensitive is not declared, or not written on the normal and fail-open paths"
+fi
+if grep -qF 'MAC_SENSITIVE="$MAC_SENSITIVE" ./scripts/ci-suite-legs.sh' "$CI"; then
+  pass "mac_sensitive is handed to ci-suite-legs.sh"
+else
+  fail "mac_sensitive is computed but never reaches ci-suite-legs.sh -- the macOS leg ignores it"
 fi
 
 echo

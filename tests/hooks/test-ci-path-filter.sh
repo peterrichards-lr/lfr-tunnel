@@ -33,8 +33,8 @@ fail() { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; FAIL=$((FAIL + 1)); }
 
 # Pull a filter's regex straight out of the workflow: the line assigning that area from a grep -qE.
 regex_for() {
-    sed -n "/^ *if echo \"\$CHANGED\" | grep -qE '.*then\$/p" "$CI" \
-        | sed -n "${1}p" | sed "s/.*grep -qE '//; s/'; then.*//"
+    sed -n "/^ *if grep -qE '.*' <<<\"\$CHANGED\"; then\$/p" "$CI" \
+        | sed -n "${1}p" | sed "s/.*grep -qE '//; s/' <<<\"\$CHANGED\"; then.*//"
 }
 
 GO_RE="$(regex_for 1)"

@@ -164,7 +164,7 @@ fi
 
 # 6. Non-PR events always get the full matrix. This is what keeps the gap pre-merge rather than
 #    letting an unproven platform regression reach a release.
-if grep -qE 'if \[ "\$\{\{ github\.event_name \}\}" != "pull_request" \] \|\| echo "\$CHANGED" \| grep -qE' "$CI"; then
+if grep -B 1 'PLATFORM_SENSITIVE=true' "$CI" | grep -qE 'if \[ "\$\{\{ github\.event_name \}\}" != "pull_request" \] \|\| grep -qE'; then
   pass "non-pull_request events bypass the filter and run everything"
 else
   fail "the != pull_request escape hatch is gone -- a master push or tag could now skip the matrix"
@@ -186,7 +186,8 @@ fi
 
 # Since #2740 it is consumed through scripts/ci-suite-legs.sh, whose answer the test job reads
 # as suite_legs. test-ci-suite-legs.sh covers that half; this one only checks the hand-over.
-if grep -qE 'PLATFORM_SENSITIVE="\$PLATFORM_SENSITIVE" \./scripts/ci-suite-legs\.sh' "$CI"; then
+# shellcheck disable=SC2016 # the literal text being searched for
+if grep -qF 'PLATFORM_SENSITIVE="$PLATFORM_SENSITIVE"' <<<"$(grep -E '\./scripts/ci-suite-legs\.sh' "$CI")"; then
   pass "platform_sensitive is handed to ci-suite-legs.sh, which the Test Suite matrix reads"
 else
   fail "platform_sensitive is not handed to scripts/ci-suite-legs.sh -- the filter is computed and discarded"

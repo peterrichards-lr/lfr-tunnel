@@ -617,8 +617,10 @@ with. Values that are not knowable for that event are empty (or `0`):
 * **Ending a hook ends everything it started.** When the 15-second bound or a stop ends a
   hook, any process it started goes with it: a `curl`, a second script, a backgrounded `&` job.
   None of it carries on to finish its work against a tunnel that has since moved or stopped.
-  A hook that exits by itself keeps any background process it deliberately started. (On macOS
-  and Linux a descendant that detaches itself with `setsid` escapes.)
+  On macOS and Linux that includes a descendant that detached itself with `setsid`, as long as
+  the process that started it was still running when the hook was ended. If anything the hook
+  started is still running half a second later, the client logs a warning naming it.
+  A hook that exits by itself keeps any background process it deliberately started.
 * **A hook cannot prompt at the terminal.** On macOS and Linux a hook runs in a process group
   of its own, so one that waits for input on the terminal (a `sudo` password, an `ssh` host
   key question) is stopped until the bound ends it. Give a hook everything it needs up front.
@@ -693,4 +695,4 @@ Bodies are capped at 10 KB each. Prefer the Inspector at `http://localhost:4040`
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-22* | *Last Reviewed: 2026-12-22*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

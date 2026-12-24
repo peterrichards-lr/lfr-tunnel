@@ -5,6 +5,7 @@ package osutil
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -32,7 +33,10 @@ type TreeCmd struct {
 // the returned TreeCmd's CombinedOutput.
 //
 // On Unix the command leads a process group of its own, and ending it sends SIGKILL to the group.
-// A descendant that leaves the group (setsid, or a shell's own job control) escapes it.
+// The processes of the tree are listed first and checked afterwards, and any still alive are
+// killed one by one (#2752): a descendant that left the group (setsid, or a shell's own job
+// control) is ended too, as long as its parent was alive when the list was taken. What is still
+// alive after half a second is logged as a warning.
 //
 // A side effect of the group: the command is no longer in the terminal's foreground group, so
 // Ctrl+C at the terminal does not reach it directly (the caller's cancel or EndAllTrees does),
@@ -55,7 +59,20 @@ func (t *TreeCmd) end() error {
 	}
 	// Setpgid with Pgid 0 makes the group id the child's pid. The group outlives its leader
 	// while any member is alive, so this reaches the children of a shell that already exited.
-	err := syscall.Kill(-t.Cmd.Process.Pid, syscall.SIGKILL)
+	pgid := t.Cmd.Process.Pid
+	// The tree is listed before the kill: afterwards, a descendant outside the group whose parent
+	// was killed has been re-parented and can no longer be traced to it.
+	tree := map[procKey]struct{}{}
+	procs, listErr := listProcs()
+	if listErr == nil {
+		collectTree(procs, pgid, tree, true)
+	} else {
+		slog.Debug("could not list processes before ending a command's tree", "error", listErr)
+	}
+	err := syscall.Kill(-pgid, syscall.SIGKILL)
+	if len(tree) > 0 {
+		sweepTree(pgid, tree)
+	}
 	if errors.Is(err, syscall.ESRCH) {
 		return os.ErrProcessDone
 	}

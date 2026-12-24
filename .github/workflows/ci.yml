@@ -624,7 +624,7 @@ jobs:
         with:
           # Pinned rather than `latest` (#1343): a golangci-lint release should not be able
           # to fail an unchanged PR. Bump deliberately, like any other dependency.
-          version: v2.13.1
+          version: v2.16.0
 
   # Nothing checked dependencies for known advisories. golang.org/x/text carried a reachable
   # DoS (GO-2026-5970, #1342) for as long as it took someone to run govulncheck by hand.

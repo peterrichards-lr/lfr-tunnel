@@ -498,8 +498,8 @@ func acquireGUILock() bool {
 // Lifted out of StartGUI when the startup connect pushed that function past the complexity
 // limit. It is otherwise unchanged, and the constraint on it is unchanged too: this runs on its
 // own goroutine for the life of the process, so it may only update menu items IN PLACE.
-// systray dispatches SetLabel/SetDisabled/SetChecked to the main thread and does not dispatch
-// anything that alters the menu's shape, which is the #2062 crash.
+// The item setters are dispatched to the main thread. Changing the menu's shape from here was
+// the #2062 crash under systray v0.3.0, and the build-once rule is kept on v0.4.2 (see trayMenu).
 func watchRunningState(cfg *config.ClientConfig, menu *trayMenu, running bool, url string) {
 	lastRunning := running
 	activeURL := url
@@ -645,8 +645,8 @@ type trayMenu struct {
 
 // buildMenu constructs the menu and attaches it.
 //
-// MUST run on the main goroutine, before tray.Run() -- it calls SetMenu, which systray does not
-// dispatch for you.
+// Runs on the main goroutine, before tray.Run(), by the build-once rule (#2062): systray v0.3.0
+// did not dispatch SetMenu to the main thread. v0.4.2 does on macOS; the rule is kept anyway.
 func buildMenu(tray *systray.SystemTray, cfg *config.ClientConfig, isRunning bool, activeURL string) *trayMenu {
 	m := &trayMenu{cfg: cfg}
 	menu := systray.NewMenu()
@@ -718,11 +718,11 @@ func buildMenu(tray *systray.SystemTray, cfg *config.ClientConfig, isRunning boo
 // refresh updates the items in place. Safe from any goroutine: every call below is one of the
 // item setters systray dispatches to the main thread for you.
 //
-// It deliberately does NOT touch the tray icon. tray.SetIcon is not dispatched either, so calling
-// it from the watcher is the same crash this type removes, and systray v0.3.0 offered no queued
-// alternative -- pendingUpdates is a chan menuItemSnapshot, menu items only. The connection state
-// is carried by the status line and the Connect/Disconnect label instead. (v0.4.2 queues SetIcon
-// on macOS too, so an icon that follows the connection is now possible; it is not done here.)
+// It deliberately does NOT touch the tray icon. Under systray v0.3.0 SetIcon was not dispatched
+// to the main thread, so calling it from the watcher was the same crash this type removes. v0.4.2
+// queues it on macOS, so an icon that follows the connection is now possible, but it is not done
+// here and the guard in tray_main_thread_test.go still forbids it. The connection state is carried
+// by the status line and the Connect/Disconnect label instead.
 func (m *trayMenu) refresh(isRunning bool, activeURL string) {
 	m.status.SetLabel(statusLabel(isRunning, activeURL))
 	m.toggle.SetLabel(toggleLabel(isRunning))

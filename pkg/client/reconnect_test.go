@@ -54,9 +54,9 @@ func TestRunClientRidesOutAGatewayRestart(t *testing.T) {
 
 	start := time.Now()
 	select {
-	case <-done:
-		t.Fatalf("RunClient gave up after %s having made %d connection attempts; a gateway restart takes longer than that, and giving up here is what left a real client offline for 2h12m (#1946)",
-			time.Since(start).Round(time.Millisecond), atomic.LoadInt32(&attempts))
+	case err := <-done:
+		t.Fatalf("RunClient gave up (%v) after %s having made %d connection attempts; a gateway restart takes longer than that, and giving up here is what left a real client offline for 2h12m (#1946)",
+			err, time.Since(start).Round(time.Millisecond), atomic.LoadInt32(&attempts))
 	case <-time.After(restartFloor):
 	}
 
@@ -72,7 +72,8 @@ func TestRunClientRidesOutAGatewayRestart(t *testing.T) {
 	// reconnect window.
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		t.Logf("RunClient returned %v once its context was cancelled", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancelling the session context did not return promptly; region failover would be starved for the whole reconnect window")
 	}

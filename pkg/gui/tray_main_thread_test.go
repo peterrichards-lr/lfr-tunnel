@@ -31,7 +31,7 @@ import (
 // check catches at the moment it is written.
 
 var (
-	// The two calls systray does NOT dispatch.
+	// The two calls systray v0.3.0 did not dispatch, still kept off the watcher (#2738).
 	undispatched = regexp.MustCompile(`\.Set(Menu|Icon)\(`)
 	// The item setters it does.
 	itemSetter = regexp.MustCompile(`\.Set(Label|Disabled|Checked|Icon)\(`)

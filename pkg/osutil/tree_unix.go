@@ -26,6 +26,10 @@ type TreeCmd struct {
 
 	mu     sync.Mutex
 	waited bool // the command has been waited for: its pid, and so its group id, may be reused
+	// ended is set by the first end. A client stop ends a hook twice, through its cancelled context
+	// and through EndAllTrees, and by the second the command may be reaped and its group gone, so
+	// the group id would name whatever process holds that pid now (#2752).
+	ended bool
 }
 
 // EndTreeOnCancel makes cmd, which must come from exec.CommandContext and not yet be started,
@@ -35,8 +39,8 @@ type TreeCmd struct {
 // On Unix the command leads a process group of its own, and ending it sends SIGKILL to the group.
 // The processes of the tree are listed first and checked afterwards, and any still alive are
 // killed one by one (#2752): a descendant that left the group (setsid, or a shell's own job
-// control) is ended too, as long as its parent was alive when the list was taken. What is still
-// alive after half a second is logged as a warning.
+// control) is ended too, as long as every process between it and the group was alive when the
+// list was taken. What is still alive after half a second is logged as a warning with its pids.
 //
 // A side effect of the group: the command is no longer in the terminal's foreground group, so
 // Ctrl+C at the terminal does not reach it directly (the caller's cancel or EndAllTrees does),
@@ -54,9 +58,10 @@ func EndTreeOnCancel(cmd *exec.Cmd) *TreeCmd {
 func (t *TreeCmd) end() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.waited || t.Cmd.Process == nil {
+	if t.waited || t.ended || t.Cmd.Process == nil {
 		return os.ErrProcessDone
 	}
+	t.ended = true
 	// Setpgid with Pgid 0 makes the group id the child's pid. The group outlives its leader
 	// while any member is alive, so this reaches the children of a shell that already exited.
 	pgid := t.Cmd.Process.Pid

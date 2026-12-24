@@ -28,7 +28,7 @@ func listProcs() ([]proc, error) {
 		}
 		p, err := parseProcStat(pid, b)
 		if err != nil {
-			return nil, err
+			continue // one unreadable row must not cost the whole sweep
 		}
 		procs = append(procs, p)
 	}

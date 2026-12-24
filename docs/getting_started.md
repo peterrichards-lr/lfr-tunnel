@@ -618,8 +618,9 @@ with. Values that are not knowable for that event are empty (or `0`):
   hook, any process it started goes with it: a `curl`, a second script, a backgrounded `&` job.
   None of it carries on to finish its work against a tunnel that has since moved or stopped.
   On macOS and Linux that includes a descendant that detached itself with `setsid`, as long as
-  the process that started it was still running when the hook was ended. If anything the hook
-  started is still running half a second later, the client logs a warning naming it.
+  the processes that started it were still running when the hook was ended. One already orphaned
+  by then cannot be traced back to the hook and escapes. If a process the client did trace is
+  still running half a second later, the client logs a warning with its process ID.
   A hook that exits by itself keeps any background process it deliberately started.
 * **A hook cannot prompt at the terminal.** On macOS and Linux a hook runs in a process group
   of its own, so one that waits for input on the terminal (a `sudo` password, an `ssh` host

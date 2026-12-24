@@ -174,3 +174,26 @@ func TestEndTree_EndsADescendantThatLeftTheGroup(t *testing.T) {
 		t.Fatalf("the command was ended, but its child in group %s ran on and did its work", pgid)
 	}
 }
+
+// A client stop ends a hook twice: through its cancelled context and through EndAllTrees. The
+// second must do nothing, because by then the group id may name somebody else's group (#2752).
+func TestEndTree_SecondEndDoesNothing(t *testing.T) {
+	cmd := exec.CommandContext(context.Background(), "/bin/sh", "-c", "sleep 30")
+	tree := EndTreeOnCancel(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := cmd.Wait(); err == nil {
+			t.Error("the command was never ended")
+		}
+	}()
+	if err := tree.end(); err != nil {
+		t.Fatalf("first end: %v", err)
+	}
+	// The command is ended but not reaped, so its group still exists; without the guard the
+	// second end signals it again (nil on Linux, EPERM on macOS) rather than reporting it done.
+	if err := tree.end(); err != os.ErrProcessDone {
+		t.Fatalf("second end = %v, want os.ErrProcessDone", err)
+	}
+}

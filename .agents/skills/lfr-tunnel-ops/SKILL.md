@@ -248,6 +248,86 @@ with a tag input, dispatched from `master`. Note it cannot be dispatched *at* an
 `workflow_dispatch` is only offered where the workflow file at that ref declares it, so any tag
 predating the change stays unrecoverable.
 
+### Every release: does `min_client_version` move?
+
+Ask this at every release, and record the answer in the release PR's description, even when it is
+"no". It is an operator decision, not user news, so it does not belong in `whats-new.json`. Until
+#2750 nothing asked, and the floor sat at v1.52.17 from 2026-12-10 while six client releases
+shipped. Nobody decided that it should; nobody was asked.
+
+**Raise it to the new version** only when old clients cause real harm:
+
+- a security fix in the client;
+- a protocol or compatibility change;
+- a server fix that only works with the new client.
+
+**Otherwise, move it on by time.** Raise it to the newest release that is at least about 3–4
+weeks old. If the floor is already there or higher, leave it alone.
+
+```bash
+git for-each-ref --sort=-creatordate --format='%(creatordate:short) %(refname:short)' 'refs/tags/v*' | head -15
+curl -s https://tunnel.lfr-demo.se/api/version | python3 -m json.tool | grep -E '"(min|latest)_version"'
+```
+
+Worked example, v1.52.23 on 2026-12-24: the newest release at least three weeks old was
+v1.52.14 (2026-12-03), and the floor was already v1.52.17, so it stayed.
+
+**Why not raise it at every release:**
+
+- Releases come in bursts: four in one week in December, two on some days.
+- Every raise starts a new grace window (`min_client_version_grace_days`, default 14) and sends a
+  new email to every user who then registers below the floor. Raising at every release would warn
+  people who upgraded last week, and refuse them 14 days later.
+- A rolling "last N releases" rule was turned down on 2026-11-20 for the same reason: counting
+  versions measures how often we release, not how stale a client is.
+
+#### Where the floor is enforced
+
+**Central enforces it.** Edges hold no database, so a registration arriving at an edge is checked
+on central, against central's `min_client_version` and the per-user window in central's database
+(`pkg/server/server.go`, the edge registration path, #1988). An edge's own value only appears as
+`min_version` in its `/api/version`. A client reads that from the gateway it is configured with,
+usually central, for its start-up warning and its upgrade offer.
+
+So **central's edit is the one that changes who gets refused**, and its timing is the one that
+matters. Still keep every edge identical: a client configured against an edge would otherwise be
+told a different floor from the one central enforces.
+
+#### Applying a raise
+
+On each node:
+
+1. back up `/etc/lfr-tunneld/server-config.yaml`;
+2. set `min_client_version`;
+3. validate with `-check-config` (§6c), and restore the backup if it fails;
+4. restart.
+
+Write the steps to a script file with a file tool, then run `ssh … 'bash -s' < script`. A heredoc
+or an inline command that names the daemon is refused by Claude Code's Bash guard (see
+`edr-constraints`), even though the daemon runs on the remote box.
+
+When to restart, by rule:
+
+- **Time rule:** the floor version is weeks old and already on the downloads page. Make the edit
+  **before** each node's `deploy -target`, and the deploy's drained restart picks it up, with no
+  extra restart and no extra failover.
+- **Harm rule:** the new clients are deployed last (gateways first, then clients). Raise
+  **central's** floor only **after** `deploy-clients` has published them, then restart central.
+  Raised earlier, it starts every affected user's 14-day window, warning them and offering an
+  upgrade, while there is nothing to download. Before raising, check that central's
+  `latest_version` is at least the new floor. The edges can take the edit before their own
+  deploys, or at any later restart.
+
+For a scheduled-off edge, edit it in its own hours, when it is up; do not start one just for this.
+Its value is only advertised, so a few hours' lag costs nothing. The edit takes effect at its next
+restart: its next deploy, or a restart you run then.
+
+Check `min_version` from `/api/version` on each node you changed while it is up. A stopped edge
+cannot answer afterwards.
+
+Clients from v1.52.10 on warn from the first day of the grace period and offer the upgrade
+(#2523). Older clients warn less, so for them the email carries most of the notice.
+
 ---
 
 ## 4. Signing Client Binaries
@@ -1068,4 +1148,4 @@ fix after the release that carries it, not before.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-24* | *Last Reviewed: 2026-11-24*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

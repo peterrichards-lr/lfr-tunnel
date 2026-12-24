@@ -1,5 +1,15 @@
 [
   {
+    "version": "v1.52.23",
+    "release_date": "2026-12-24",
+    "features": [
+      "Shared Liferay sites no longer get HTTP 429 when two people, or a test suite with two workers, load pages at the same time. A tunnelled site's own API calls no longer count against the gateway's API limit, and a tunnel can absorb the burst of a full page load.",
+      "When a tunnel moves to another gateway, the client now signs off from the gateway it left. The old gateway no longer keeps counting the tunnel as its own, and its clean-up can no longer remove the DNS record the new gateway just published.",
+      "A regional gateway no longer tells the main gateway that a subdomain has gone while it still serves a newer connection for it.",
+      "When a lifecycle hook is ended, because it timed out or the tunnel was stopped, everything the hook started is now ended too, instead of carrying on in the background."
+    ]
+  },
+  {
     "version": "v1.52.22",
     "release_date": "2026-12-21",
     "features": [
@@ -35,16 +45,6 @@
     "features": [
       "When a tunnel's gateway goes away and the client can't hear back from the other regions in time, it no longer picks one at random. It listens a little longer, then picks the region that answered fastest last time, or failing that the gateway that told it about the regions, so a tunnel in Europe no longer ends up on a gateway on the other side of the world.",
       "On the gateways, the country database behind the anonymous usage-by-country figures is now refreshed monthly and checked for damage every day. (This is already live.)"
-    ]
-  },
-  {
-    "version": "v1.52.18",
-    "release_date": "2026-12-14",
-    "features": [
-      "After you sign in with login, the client checks which token a tunnel will actually use. If an environment variable or your config file supplies a different one, it says where that token comes from and how to remove it, and reminds you that terminals and IDEs keep an old environment until they are restarted.",
-      "When a tunnel started by LDM is refused, or its token is about to expire, the message now says that LDM passed the token in and gives the command to remove LDM's saved copy, so the token from login is used.",
-      "On Windows, lifecycle hooks no longer open a console window each time they run, so a failover no longer flashes a burst of windows.",
-      "Includes an updated network library that fixes a security issue (GO-2026-7051)."
     ]
   }
 ]

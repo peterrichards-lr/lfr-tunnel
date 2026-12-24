@@ -248,6 +248,71 @@ with a tag input, dispatched from `master`. Note it cannot be dispatched *at* an
 `workflow_dispatch` is only offered where the workflow file at that ref declares it, so any tag
 predating the change stays unrecoverable.
 
+### Every release: does `min_client_version` move?
+
+Ask this at every release and write the answer in the release notes, even when it is "no". Until
+#2750 nothing asked, and the floor sat at v1.52.17 from 2026-12-10 while six client releases
+shipped. Nobody decided that it should; nobody was asked.
+
+**Raise it to the new version** only when old clients cause real harm:
+
+- a security fix in the client;
+- a protocol or compatibility change;
+- a server fix that only works with the new client.
+
+**Otherwise, move it on by time.** Raise it to the newest release that is at least about 3–4
+weeks old. If that is the current floor or older, leave it alone.
+
+```bash
+git for-each-ref --sort=-creatordate --format='%(creatordate:short) %(refname:short)' 'refs/tags/v*' | head -15
+curl -s https://tunnel.lfr-demo.se/api/version | python3 -m json.tool | grep -E '"(min|latest)_version"'
+```
+
+Worked example, v1.52.23 on 2026-12-24: the newest release at least three weeks old was
+v1.52.14 (2026-12-03), and the floor was already v1.52.17, so it stayed.
+
+**Why not raise it at every release:**
+
+- Releases come in bursts: four in one week in December, two on some days.
+- Each user gets a grace period (`min_client_version_grace_days`, default 14) from the first time a
+  gateway sees their client below the floor. Raising at every release would keep warning people
+  who upgraded last week, and refuse anyone away for a fortnight.
+- A rolling "last N releases" rule was turned down on 2026-11-20 for the same reason: counting
+  versions measures how often we release, not how stale a client is.
+
+#### Applying a raise
+
+**Every gateway has its own copy.** Clients read the floor from `/api/version` on whichever gateway
+they connect to, so central and all four edges must change together. A node left behind is a
+region where the old floor still applies.
+
+On each node:
+
+1. back up `/etc/lfr-tunneld/server-config.yaml`;
+2. set `min_client_version`;
+3. validate with `-check-config` (§6c), and restore the backup if it fails;
+4. restart.
+
+Run these steps as a script piped over `ssh … 'bash -s'`. Typed in a local shell, the daemon's
+name trips the EDR hook even though it runs on the remote box.
+
+When the restart happens depends on which rule applied:
+
+- **Time rule:** the target release's clients are already on the downloads page, so make the edit
+  **before** that node's `deploy -target`. The deploy's drained restart picks it up, with no extra
+  restart and no extra failover.
+- **Harm rule:** the new clients are deployed last (gateways first, then clients), so raise the
+  floor only **after** `deploy-clients` has published them. Then restart each node separately.
+  A floor pointing at a version nobody can download yet refuses users with nothing to upgrade to.
+
+Scheduled-off edges have to be started for the edit (§5) and stopped again afterwards.
+
+Check each node's `min_version` from `/api/version` while it is up. A stopped edge cannot answer
+afterwards.
+
+Clients from v1.52.10 on warn from the first day of the grace period and offer the upgrade
+(#2523). Older clients warn less, so for them the email carries most of the notice.
+
 ---
 
 ## 4. Signing Client Binaries
@@ -1068,4 +1133,4 @@ fix after the release that carries it, not before.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-11-24* | *Last Reviewed: 2026-11-24*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

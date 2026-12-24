@@ -21,6 +21,10 @@ import (
 // msgSend directly. So the invariant is: build the menu once before Run(), and afterwards only
 // touch items.
 //
+// That describes systray v0.3.0. v0.4.2 (#2738) queues SetMenu and SetIcon onto the main thread
+// on macOS too. The invariant is kept as the conservative rule: it is safe on every backend and
+// version, and the guard costs nothing.
+//
 // Checked statically. Running the tray needs a desktop session and is outside what the local EDR
 // rules allow, so a behavioural test is not available here -- and the bug is invisible on any
 // launch where the race happens to go the right way, which is exactly the kind of defect a source

@@ -540,7 +540,18 @@ func StartGUI(cfg *config.ClientConfig, autoConnect bool) {
 		return
 	}
 
-	tray := systray.New()
+	// systray v0.4 reports a failed platform initialization instead of returning a tray that
+	// silently does nothing (#2738). Nothing can be shown without one, so give up before the
+	// settings server or auto-connect start, and remove the PID file the upgrade and stop paths
+	// read to find a running tray, as Quit does.
+	tray, err := systray.New(nil)
+	if err != nil {
+		slog.Error("system tray unavailable", "error", err)
+		if rmErr := os.Remove(lockPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			slog.Warn("could not remove the tray PID file", "path", lockPath, "error", rmErr)
+		}
+		return
+	}
 	tray.SetIcon(IconInactive)
 	tray.SetTooltip("Liferay Tunnel")
 
@@ -617,6 +628,11 @@ func settingsURL(cfg *config.ClientConfig) string {
 // so there were no item handles and rebuilding was the only way to change anything. v0.3.0
 // (#1911, first shipped in v1.48.32) introduced *MenuItem and in-place updates and made the old
 // pattern unsafe. This moves to the supported one.
+//
+// systray v0.4.2 (#2738) now queues SetMenu and SetIcon onto the main thread on macOS as well,
+// so the crash above can no longer happen that way. The build-once rule stays anyway: it holds
+// on every platform and every systray version, and the guard in tray_main_thread_test.go is
+// cheaper to keep than to re-prove for each backend.
 type trayMenu struct {
 	cfg *config.ClientConfig
 
@@ -703,9 +719,10 @@ func buildMenu(tray *systray.SystemTray, cfg *config.ClientConfig, isRunning boo
 // item setters systray dispatches to the main thread for you.
 //
 // It deliberately does NOT touch the tray icon. tray.SetIcon is not dispatched either, so calling
-// it from the watcher is the same crash this type removes, and systray v0.3.0 offers no queued
+// it from the watcher is the same crash this type removes, and systray v0.3.0 offered no queued
 // alternative -- pendingUpdates is a chan menuItemSnapshot, menu items only. The connection state
-// is carried by the status line and the Connect/Disconnect label instead.
+// is carried by the status line and the Connect/Disconnect label instead. (v0.4.2 queues SetIcon
+// on macOS too, so an icon that follows the connection is now possible; it is not done here.)
 func (m *trayMenu) refresh(isRunning bool, activeURL string) {
 	m.status.SetLabel(statusLabel(isRunning, activeURL))
 	m.toggle.SetLabel(toggleLabel(isRunning))

@@ -1,6 +1,6 @@
 module lfr-tunnel
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.29.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/gogpu/systray v0.3.0
+	github.com/gogpu/systray v0.4.2
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/jedisct1/go-minisign v0.3.2
 	github.com/jpillora/backoff v1.1.0
@@ -43,8 +43,8 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
-	github.com/go-webgpu/goffi v0.6.3 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
+	github.com/go-webgpu/goffi v0.6.10 // indirect
+	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jpillora/ansi v1.0.3 // indirect
 	github.com/jpillora/requestlog v1.0.0 // indirect

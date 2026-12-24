@@ -432,12 +432,23 @@ reduced to its hostname, so `http://liferay:8080` becomes `liferay`. `-target-ho
 `passcode` and `whitelist_ips` combine as **OR**: a visitor who satisfies either one is let
 through. Set only the one you mean.
 
-**Guessing is limited** for `passcode` and `basic_auth` (#2759). After 10 wrong attempts within 15
-minutes, that visitor is refused for 15 minutes, even with the right answer. They get `429` with a
-`Retry-After` header, and the passcode page says how long to wait. The count is kept per visitor
-address (an IPv6 visitor's whole /64) and per tunnel, so a lockout never shuts out anyone else, or
-that visitor from other tunnels. A Basic Auth request without credentials, as a browser first
-sends, does not count. Each gateway keeps its own count, in memory.
+**Guessing is limited** for `passcode` and `basic_auth` (#2759). After 10 different wrong
+guesses within about 15 minutes, that visitor address is refused for 15 minutes, even with the
+right answer. They get `429` with a `Retry-After` header, and the passcode page says how long to
+wait.
+
+* **Counted per visitor address, per tunnel, per credential.** An IPv6 visitor's whole /64 counts
+  as one address. A lockout on one tunnel doesn't affect that visitor on other tunnels, and
+  passcode and Basic Auth guesses are counted separately.
+* **Repeats don't count.** Sending the same wrong value again, as a stale browser tab or script
+  does, counts once. A Basic Auth request without credentials, which a browser sends first, doesn't
+  count at all.
+* **A shared address shares the count.** Everyone behind one office or mobile-network NAT
+  address, or on one IPv6 network, is one visitor to this check. Ten different wrong guesses from
+  any of them lock all of them out for 15 minutes: of the passcode form, or, because Basic Auth
+  has no session, of a Basic Auth tunnel entirely. Visitors who already entered the passcode keep
+  their session.
+* **Kept by the gateway serving the tunnel, in memory.** A gateway restart ends a lockout early.
 
 ### Local behaviour
 

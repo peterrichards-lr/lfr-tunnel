@@ -1091,10 +1091,19 @@ func (p *ProxyHandler) checkAccessControls(w http.ResponseWriter, r *http.Reques
 
 		// Refused before the passcode is checked, or a lockout would only delay the next guess
 		// rather than stop it (#2759).
-		failKey := p.authFailureKeyFor(r, host)
-		if wait, locked := p.authFailures.lockedOut(failKey); locked {
-			p.servePasscodeLockout(w, r, host, redirectURI, wait)
-			return false
+		// Counted, and refused while locked out, before the passcode is checked: otherwise a
+		// lockout would only delay the next guess, and a burst of parallel guesses would all be
+		// checked before the first failure was recorded (#2759). A tunnel with no passcode has
+		// nothing to guess, so a POST to it is not counted.
+		failKey := p.authFailureKeyFor(r, host, authKindPasscode)
+		if passcodeRequired != "" {
+			if wait, ok, lockedNow := p.authFailures.begin(failKey, passcodeVal); !ok {
+				if lockedNow {
+					p.logLockout(host, failKey)
+				}
+				p.servePasscodeLockout(w, r, host, redirectURI, wait)
+				return false
+			}
 		}
 
 		// The database is still consulted, for the one thing that genuinely needs it: upgrading
@@ -1159,8 +1168,8 @@ func (p *ProxyHandler) checkAccessControls(w http.ResponseWriter, r *http.Reques
 			return false
 		}
 
-		if p.authFailures.fail(failKey) {
-			p.logLockout("passcode", host, failKey)
+		if passcodeRequired != "" && p.authFailures.failed(failKey) {
+			p.logLockout(host, failKey)
 			p.servePasscodeLockout(w, r, host, redirectURI, authLockout)
 			return false
 		}

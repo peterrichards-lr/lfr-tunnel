@@ -42,8 +42,9 @@ var hookTimeout = 15 * time.Second
 // (see exec.Cmd.WaitDelay), which is what actually makes "bounded at 15s" true.
 //
 // Since #2727 an ended hook takes its whole process tree with it, which closes the pipes too; this
-// remains the bound for a descendant that escaped the tree (setsid on Unix; on Windows, one started
-// before the hook joined its job object).
+// remains the bound for a descendant that escaped the tree (on Unix, one orphaned before the hook
+// was ended, which the sweep of #2752 cannot trace back to it; on Windows, one started before the
+// hook joined its job object).
 //
 // One second, not the five it was (#2722). CommandContext kills only the shell, so a script
 // hook whose own children (curl, sleep, a second script) are still running holds the pipes

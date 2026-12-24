@@ -12,7 +12,7 @@ As an open-source, developer-first tool, Liferay Tunnel is designed with data mi
 
 ### A. Network & Tunnel Data (Data Plane)
 * **IP Addresses**: The server processes the public IP address of the connecting client CLI and any visitor requesting a tunnel subdomain.
-  * *Purpose*: This is strictly necessary to route TCP/HTTP packets, enforce rate limiting (DDOS protection), and log security events.
+  * *Purpose*: This is strictly necessary to route TCP/HTTP packets, enforce rate limiting (DDOS protection), limit repeated failed passcode or Basic Auth attempts on a tunnel (counted in the gateway's memory only, as keyed hashes of the guesses rather than the guesses themselves; entries that no longer count are pruned as new attempts arrive, and all are gone when the gateway restarts; a lockout is logged with the address, as other security events are), and log security events.
 * **Bandwidth & Metrics**: The gateway tracks bytes-in and bytes-out per active tunnel.
   * *Purpose*: Real-time resource monitoring and usage analytics for administrators.
 * **Tunnel Port Mappings**: The local development ports (e.g., `8080`, `3000`) being exposed.
@@ -114,4 +114,4 @@ Liferay Tunnel is fully self-hostable. If you run your own private instance of `
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-09-16* | *Last Reviewed: 2026-09-16*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

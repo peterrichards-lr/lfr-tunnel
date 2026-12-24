@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -135,7 +134,9 @@ func TestEndTree_EndsADescendantThatLeftTheGroup(t *testing.T) {
 		`sleep 2; open($f, ">", "ran") or die; close $f'`
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", child+" & sleep 30")
+	// The shell records its own pid, the command's group id: cmd.Process is written by Start on
+	// another goroutine, so reading it here would race.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "echo $$ > leader; "+child+" & sleep 30")
 	cmd.Dir = dir
 	tree := EndTreeOnCancel(cmd)
 	done := make(chan error, 1)
@@ -156,7 +157,11 @@ func TestEndTree_EndsADescendantThatLeftTheGroup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if pgid == strconv.Itoa(cmd.Process.Pid) {
+	leader, err := os.ReadFile(filepath.Join(dir, "leader"))
+	if err != nil {
+		t.Fatalf("the command did not record its pid: %v", err)
+	}
+	if pgid == strings.TrimSpace(string(leader)) {
 		t.Fatalf("the child is still in the command's group %s, so this proves nothing", pgid)
 	}
 

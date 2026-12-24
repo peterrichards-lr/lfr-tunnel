@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	_ "embed"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -79,6 +78,8 @@ type ProxyHandler struct {
 	// do not survive a failover -- and #1245 is the standing lesson that a behaviour
 	// difference nobody can see is indistinguishable from one that is not happening.
 	nodeLocalWarnOnce sync.Once
+	// authFailures limits passcode and Basic Auth guessing per visitor and tunnel (#2759).
+	authFailures authFailureTracker
 }
 
 // visitorSessionKey is one signing key held in memory, decoded and ready to HMAC with.
@@ -315,20 +316,8 @@ func (p *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2.5 HTTP Basic Auth Protection
-	if lease.BasicAuth != "" {
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Basic ") {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Secure Liferay Tunnel"`)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-
-		payload, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(authHeader, "Basic "))
-		if err != nil || string(payload) != lease.BasicAuth {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Secure Liferay Tunnel"`)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
+	if !p.checkBasicAuth(w, r, lease, host) {
+		return
 	}
 
 	// 3. Enforce Subdomain Rate Limiting
@@ -998,8 +987,12 @@ func (p *ProxyHandler) verifySessionCookie(cookieValue, subdomain string) bool {
 }
 
 func (p *ProxyHandler) servePasscodePage(w http.ResponseWriter, r *http.Request, host, redirectURI, errStr string) {
+	p.servePasscodePageStatus(w, r, host, redirectURI, errStr, http.StatusUnauthorized)
+}
+
+func (p *ProxyHandler) servePasscodePageStatus(w http.ResponseWriter, r *http.Request, host, redirectURI, errStr string, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
+	w.WriteHeader(status)
 
 	// Normalised here as well as at the form handler, because two of the three callers pass
 	// r.RequestURI straight in. A choke point on the way to the page is worth more than a rule
@@ -1096,6 +1089,14 @@ func (p *ProxyHandler) checkAccessControls(w http.ResponseWriter, r *http.Reques
 		// own, which is why nobody noticed: only the pairing is wrong.
 		passcodeRequired, _, _ := lease.AccessControls()
 
+		// Refused before the passcode is checked, or a lockout would only delay the next guess
+		// rather than stop it (#2759).
+		failKey := p.authFailureKeyFor(r, host)
+		if wait, locked := p.authFailures.lockedOut(failKey); locked {
+			p.servePasscodeLockout(w, r, host, redirectURI, wait)
+			return false
+		}
+
 		// The database is still consulted, for the one thing that genuinely needs it: upgrading
 		// a legacy hash in place once the plaintext has been proven correct. That is an
 		// optimisation and already best-effort, so an edge simply skips it -- letting a valid
@@ -1113,6 +1114,7 @@ func (p *ProxyHandler) checkAccessControls(w http.ResponseWriter, r *http.Reques
 		}
 
 		if passcodeRequired != "" && VerifyPasscode(passcodeVal, passcodeRequired) {
+			p.authFailures.succeed(failKey)
 			// Upgrade a legacy value in place, now that it has been proven correct. This is the
 			// only moment the plaintext passcode is available, so a migration cannot be done any
 			// other way -- and it means the weak formats retire themselves as they are used
@@ -1157,6 +1159,11 @@ func (p *ProxyHandler) checkAccessControls(w http.ResponseWriter, r *http.Reques
 			return false
 		}
 
+		if p.authFailures.fail(failKey) {
+			p.logLockout("passcode", host, failKey)
+			p.servePasscodeLockout(w, r, host, redirectURI, authLockout)
+			return false
+		}
 		p.servePasscodePage(w, r, host, redirectURI, "Incorrect passcode. Please try again.")
 		return false
 	}

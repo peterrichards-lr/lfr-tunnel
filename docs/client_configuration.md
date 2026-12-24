@@ -432,6 +432,13 @@ reduced to its hostname, so `http://liferay:8080` becomes `liferay`. `-target-ho
 `passcode` and `whitelist_ips` combine as **OR**: a visitor who satisfies either one is let
 through. Set only the one you mean.
 
+**Guessing is limited** for `passcode` and `basic_auth` (#2759). After 10 wrong attempts within 15
+minutes, that visitor is refused for 15 minutes, even with the right answer. They get `429` with a
+`Retry-After` header, and the passcode page says how long to wait. The count is kept per visitor
+address (an IPv6 visitor's whole /64) and per tunnel, so a lockout never shuts out anyone else, or
+that visitor from other tunnels. A Basic Auth request without credentials, as a browser first
+sends, does not count. Each gateway keeps its own count, in memory.
+
 ### Local behaviour
 
 | Key | Type | Default | What it does |
@@ -730,4 +737,4 @@ any is `UNKNOWN`.
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-12-22* | *Last Reviewed: 2026-12-22*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

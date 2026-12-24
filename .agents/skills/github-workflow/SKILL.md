@@ -531,10 +531,10 @@ Run the mutation — do not reason about it. Instance 1 reported `passed: 7  fai
 
    ```bash
    docker run --rm -v "$(pwd)":/app -w /app \
-     golangci/golangci-lint:v2.13.1 golangci-lint run --timeout 5m
+     golangci/golangci-lint:v2.16.0 golangci-lint run --timeout 5m
    ```
 
-   The version must match `.github/workflows/ci.yml`'s `golangci-lint-action` (`v2.13.1` at the
+   The version must match `.github/workflows/ci.yml`'s `golangci-lint-action` (`v2.16.0` at the
    time of writing, pinned deliberately so a linter release cannot fail an unchanged PR -- #1343).
    Running `latest` locally will disagree with CI in both directions.
 
@@ -673,4 +673,4 @@ After any merge you expect to close an issue (whether via a `Closes #N` referenc
 
 <!-- markdownlint-disable MD049 -->
 ---
-*Last Updated: 2026-10-07* | *Last Reviewed: 2026-10-07*
+*Last Updated: 2026-12-24* | *Last Reviewed: 2026-12-24*

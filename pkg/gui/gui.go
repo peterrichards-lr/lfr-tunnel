@@ -498,8 +498,8 @@ func acquireGUILock() bool {
 // Lifted out of StartGUI when the startup connect pushed that function past the complexity
 // limit. It is otherwise unchanged, and the constraint on it is unchanged too: this runs on its
 // own goroutine for the life of the process, so it may only update menu items IN PLACE.
-// systray dispatches SetLabel/SetDisabled/SetChecked to the main thread and does not dispatch
-// anything that alters the menu's shape, which is the #2062 crash.
+// The item setters are dispatched to the main thread. Changing the menu's shape from here was
+// the #2062 crash under systray v0.3.0, and the build-once rule is kept on v0.4.2 (see trayMenu).
 func watchRunningState(cfg *config.ClientConfig, menu *trayMenu, running bool, url string) {
 	lastRunning := running
 	activeURL := url
@@ -540,7 +540,18 @@ func StartGUI(cfg *config.ClientConfig, autoConnect bool) {
 		return
 	}
 
-	tray := systray.New()
+	// systray v0.4 reports a failed platform initialization instead of returning a tray that
+	// silently does nothing (#2738). Nothing can be shown without one, so give up before the
+	// settings server or auto-connect start, and remove the PID file the upgrade and stop paths
+	// read to find a running tray, as Quit does.
+	tray, err := systray.New(nil)
+	if err != nil {
+		slog.Error("system tray unavailable", "error", err)
+		if rmErr := os.Remove(lockPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			slog.Warn("could not remove the tray PID file", "path", lockPath, "error", rmErr)
+		}
+		return
+	}
 	tray.SetIcon(IconInactive)
 	tray.SetTooltip("Liferay Tunnel")
 
@@ -617,6 +628,11 @@ func settingsURL(cfg *config.ClientConfig) string {
 // so there were no item handles and rebuilding was the only way to change anything. v0.3.0
 // (#1911, first shipped in v1.48.32) introduced *MenuItem and in-place updates and made the old
 // pattern unsafe. This moves to the supported one.
+//
+// systray v0.4.2 (#2738) now queues SetMenu and SetIcon onto the main thread on macOS as well,
+// so the crash above can no longer happen that way. The build-once rule stays anyway: it holds
+// on every platform and every systray version, and the guard in tray_main_thread_test.go is
+// cheaper to keep than to re-prove for each backend.
 type trayMenu struct {
 	cfg *config.ClientConfig
 
@@ -629,8 +645,8 @@ type trayMenu struct {
 
 // buildMenu constructs the menu and attaches it.
 //
-// MUST run on the main goroutine, before tray.Run() -- it calls SetMenu, which systray does not
-// dispatch for you.
+// Runs on the main goroutine, before tray.Run(), by the build-once rule (#2062): systray v0.3.0
+// did not dispatch SetMenu to the main thread. v0.4.2 does on macOS; the rule is kept anyway.
 func buildMenu(tray *systray.SystemTray, cfg *config.ClientConfig, isRunning bool, activeURL string) *trayMenu {
 	m := &trayMenu{cfg: cfg}
 	menu := systray.NewMenu()
@@ -702,10 +718,11 @@ func buildMenu(tray *systray.SystemTray, cfg *config.ClientConfig, isRunning boo
 // refresh updates the items in place. Safe from any goroutine: every call below is one of the
 // item setters systray dispatches to the main thread for you.
 //
-// It deliberately does NOT touch the tray icon. tray.SetIcon is not dispatched either, so calling
-// it from the watcher is the same crash this type removes, and systray v0.3.0 offers no queued
-// alternative -- pendingUpdates is a chan menuItemSnapshot, menu items only. The connection state
-// is carried by the status line and the Connect/Disconnect label instead.
+// It deliberately does NOT touch the tray icon. Under systray v0.3.0 SetIcon was not dispatched
+// to the main thread, so calling it from the watcher was the same crash this type removes. v0.4.2
+// queues it on macOS, so an icon that follows the connection is now possible, but it is not done
+// here and the guard in tray_main_thread_test.go still forbids it. The connection state is carried
+// by the status line and the Connect/Disconnect label instead.
 func (m *trayMenu) refresh(isRunning bool, activeURL string) {
 	m.status.SetLabel(statusLabel(isRunning, activeURL))
 	m.toggle.SetLabel(toggleLabel(isRunning))
